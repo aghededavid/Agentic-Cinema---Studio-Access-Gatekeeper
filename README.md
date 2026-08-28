@@ -29,25 +29,7 @@ still worth knowing about — `google.adk.tools.mcp_tool.McpToolset` — if you
 want an agent to query ClickHouse as part of its own reasoning elsewhere in
 the project, just not for this enforcement path.)
 
-## Repo layout
 
-```
-gatekeeper/
-  check_access.py      the before_tool_callback itself
-  risk_engine.py        deterministic risk heuristic (no ML — see below)
-  clickhouse_mcp.py     the two mcp-clickhouse connections (read + write)
-  cloud_iam.py           STUB — see "What's stubbed" below
-  scenario_config.py    agent->project map, sensitive types, tool->resource map
-  models.py              shared types
-agents/
-  writer_agent.py, renderer_agent.py, dealmaker_agent.py, promoter_agent.py
-clickhouse/
-  schema.sql              table + the GRANT statements the two connections need
-  seed_synthetic_history.py
-tests/
-  test_risk_engine.py     pure logic, no network — 6 tests, all passing
-  test_check_access.py    mocked-ClickHouse integration test of the callback wiring — 3 tests, all passing
-```
 
 ## Setup
 
@@ -112,30 +94,3 @@ over impressive and flaky" when it's framed as a decision.
   Search, Imagen 3, Document AI, or Gemini TTS. The gatekeeper decision is
   what this scaffold exists to demonstrate — wire in the real Gemini/Google
   Cloud calls once the governance layer is solid.
-
-## Things to verify before you build further
-
-I flagged these honestly rather than guess past them:
-
-- **`mcp-clickhouse`'s exact run command.** `clickhouse_mcp.py` assumes
-  `uvx mcp-clickhouse`. Confirm the actual install/run instructions in the
-  server's own README and adjust `StdioServerParameters(command=...,
-  args=...)` in both `_read_server_params()` and `_write_server_params()`
-  if it's different.
-- **The Gemini model id.** Every agent hardcodes `GEMINI_MODEL =
-  "gemini-3.1-flash"` as a placeholder — confirm the current recommended
-  model string in your Agent Builder / Gemini Enterprise console.
-- **ClickHouse Cloud's exact RBAC syntax.** The GRANT statements in
-  `clickhouse/schema.sql` are standard ClickHouse RBAC; Cloud-specific
-  details may differ slightly — check against current docs before running
-  them.
-
-## What's verified, not guessed
-
-Everything in `gatekeeper/` and `agents/` was checked against the actually
-installed `google-adk==2.6.3` package source (not just written from
-memory) — the `Agent`/`before_tool_callback` signature, the
-`tool_context.agent_name` accessor, and the raw `mcp` SDK's
-`StdioServerParameters` / `ClientSession.call_tool` shapes were all
-confirmed by inspecting the installed packages directly. All four agents
-construct successfully and all 9 tests pass.

@@ -3,3 +3,10 @@ mcp>=1.0.0
 pytest>=8.0.0
 pytest-asyncio>=1.0.0
 python-dotenv>=1.0.0
+# Google Cloud client libraries for real API implementations
+google-cloud-iam>=2.14.0
+google-cloud-aiplatform>=1.42.0
+google-cloud-discoveryengine>=0.11.0
+google-cloud-documentai>=1.12.0
+google-cloud-firestore>=2.14.0
+google-cloud-texttospeech>=2.14.0
