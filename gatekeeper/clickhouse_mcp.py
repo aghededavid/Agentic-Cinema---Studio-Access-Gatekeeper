@@ -25,6 +25,8 @@ just not for this enforcement path.)
 """
 import json
 import os
+import shutil
+import sys
 from datetime import datetime
 
 from mcp import ClientSession, StdioServerParameters
@@ -49,32 +51,57 @@ def _read_server_params() -> StdioServerParameters:
     # The correct invocation is `uv run --with mcp-clickhouse mcp-clickhouse`
     # (not `uvx mcp-clickhouse` as initially assumed).
     return StdioServerParameters(
-        command="uv",
+        command=_uv_command(),
         args=["run", "--with", "mcp-clickhouse", "mcp-clickhouse"],
-        env={
-            "CLICKHOUSE_HOST": os.environ["CLICKHOUSE_READ_HOST"],
-            "CLICKHOUSE_USER": os.environ["CLICKHOUSE_READ_USER"],
-            "CLICKHOUSE_PASSWORD": os.environ["CLICKHOUSE_READ_PASSWORD"],
-            "CLICKHOUSE_DATABASE": os.environ.get("CLICKHOUSE_DATABASE", "agentic_cinema"),
+        env=_server_env(
+            CLICKHOUSE_HOST=os.environ["CLICKHOUSE_READ_HOST"],
+            CLICKHOUSE_USER=os.environ["CLICKHOUSE_READ_USER"],
+            CLICKHOUSE_PASSWORD=os.environ["CLICKHOUSE_READ_PASSWORD"],
+            CLICKHOUSE_DATABASE=os.environ.get("CLICKHOUSE_DATABASE", "agentic_cinema"),
+            CLICKHOUSE_PORT=os.environ.get("CLICKHOUSE_PORT", "8443"),
+            CLICKHOUSE_SECURE=os.environ.get("CLICKHOUSE_SECURE", "true"),
             # CLICKHOUSE_ALLOW_WRITE_ACCESS intentionally omitted: defaults
             # to read-only. The real boundary is the READ user's GRANTs.
-        },
+        ),
     )
 
 
 def _write_server_params() -> StdioServerParameters:
     # Same verified command as _read_server_params: `uv run --with mcp-clickhouse mcp-clickhouse`
     return StdioServerParameters(
-        command="uv",
+        command=_uv_command(),
         args=["run", "--with", "mcp-clickhouse", "mcp-clickhouse"],
-        env={
-            "CLICKHOUSE_HOST": os.environ["CLICKHOUSE_WRITE_HOST"],
-            "CLICKHOUSE_USER": os.environ["CLICKHOUSE_WRITE_USER"],
-            "CLICKHOUSE_PASSWORD": os.environ["CLICKHOUSE_WRITE_PASSWORD"],
-            "CLICKHOUSE_DATABASE": os.environ.get("CLICKHOUSE_DATABASE", "agentic_cinema"),
-            "CLICKHOUSE_ALLOW_WRITE_ACCESS": "true",
-        },
+        env=_server_env(
+            CLICKHOUSE_HOST=os.environ["CLICKHOUSE_WRITE_HOST"],
+            CLICKHOUSE_USER=os.environ["CLICKHOUSE_WRITE_USER"],
+            CLICKHOUSE_PASSWORD=os.environ["CLICKHOUSE_WRITE_PASSWORD"],
+            CLICKHOUSE_DATABASE=os.environ.get("CLICKHOUSE_DATABASE", "agentic_cinema"),
+            CLICKHOUSE_PORT=os.environ.get("CLICKHOUSE_PORT", "8443"),
+            CLICKHOUSE_SECURE=os.environ.get("CLICKHOUSE_SECURE", "true"),
+            CLICKHOUSE_ALLOW_WRITE_ACCESS="true",
+        ),
     )
+
+
+def _server_env(**overrides: str) -> dict[str, str]:
+    """Preserve the host environment needed to launch uv and its runtime."""
+    environment = os.environ.copy()
+    environment.update(overrides)
+    return environment
+
+
+def _uv_command() -> str:
+    """Find uv even when the active virtual environment is not on PATH."""
+    resolved = shutil.which("uv")
+    if resolved:
+        return resolved
+
+    executable_name = "uv.exe" if os.name == "nt" else "uv"
+    sibling = os.path.join(os.path.dirname(sys.executable), executable_name)
+    if os.path.isfile(sibling):
+        return sibling
+
+    return "uv"
 
 
 async def _run_query(
@@ -144,8 +171,9 @@ async def query_recent_activity(agent_id: str, days: int = 30) -> list[dict]:
     behavior for a live demo.
     """
     sql = (
-        "SELECT request_id, resource_type, resource_id, resource_project, "
-        "action, decision "
+        "SELECT request_id, agent_id, agent_project, resource_type, "
+        "resource_id, resource_project, action, decision, risk_score, "
+        "risk_reasons, event_time "
         "FROM access_log "
         f"WHERE agent_id = '{_escape(agent_id)}' "
         f"AND event_time >= now() - INTERVAL {int(days)} DAY "
@@ -155,15 +183,20 @@ async def query_recent_activity(agent_id: str, days: int = 30) -> list[dict]:
 
     columns = [
         "request_id",
+        "agent_id",
+        "agent_project",
         "resource_type",
         "resource_id",
         "resource_project",
         "action",
         "decision",
+        "risk_score",
+        "risk_reasons",
+        "event_time",
     ]
 
     return [
-        dict(zip(columns, row))
+        row if isinstance(row, dict) else dict(zip(columns, row))
         for row in rows
     ]
     

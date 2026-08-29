@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gatehouse | Studio Access Control</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-mark">G</span><span>GATEHOUSE</span></div>
+      <div class="eyebrow">Studio control plane</div>
+      <nav>
+        <a class="nav-item active" href="#overview"><span class="nav-icon">01</span>Overview</a>
+        <a class="nav-item" href="#events"><span class="nav-icon">02</span>Access events</a>
+        <a class="nav-item" href="#agents"><span class="nav-icon">03</span>Agent posture</a>
+      </nav>
+      <div class="sidebar-footer"><span class="pulse"></span><span>Policy engine online</span></div>
+    </aside>
+    <main class="main-content">
+      <header class="topbar">
+        <div><div class="eyebrow">Access governance / production</div><h1>Studio command center</h1></div>
+        <div class="topbar-meta"><span id="source-badge" class="source-badge">DEMO STREAM</span><span id="updated-at">Updated just now</span><button id="refresh" class="icon-button" title="Refresh data" aria-label="Refresh data">↻</button></div>
+      </header>
+      <section id="overview" class="hero-band">
+        <div><p class="section-kicker">LIVE RISK MONITOR</p><p class="hero-copy">Every agent request is scored before it reaches a sensitive studio system.</p></div>
+        <div class="hero-status"><span class="pulse"></span><span>Monitoring 4 production agents</span></div>
+      </section>
+      <section class="metrics-grid" aria-label="Key metrics">
+        <article class="metric-card metric-primary"><div class="metric-label">Requests observed</div><div id="total-requests" class="metric-value">--</div><div class="metric-foot">Last 30 days</div></article>
+        <article class="metric-card"><div class="metric-label">Average risk</div><div id="average-risk" class="metric-value">--</div><div class="risk-bar"><span id="average-risk-bar"></span></div></article>
+        <article class="metric-card"><div class="metric-label">Held for approval</div><div id="step-up-count" class="metric-value">--</div><div class="metric-foot">Human review queue</div></article>
+        <article class="metric-card"><div class="metric-label">Blocked requests</div><div id="deny-count" class="metric-value accent-red">--</div><div class="metric-foot">Policy prevented execution</div></article>
+      </section>
+      <section class="content-grid">
+        <article class="panel decision-panel"><div class="panel-heading"><div><div class="section-kicker">DECISION MIX</div><h2>Control outcomes</h2></div><span class="panel-caption">30 day window</span></div><div class="decision-layout"><div class="donut" id="decision-donut"><div><strong id="allow-percent">--</strong><span>allowed</span></div></div><div id="decision-legend" class="legend"></div></div></article>
+        <article class="panel risk-panel"><div class="panel-heading"><div><div class="section-kicker">ATTENTION QUEUE</div><h2>Highest risk requests</h2></div><span class="panel-caption">Sorted by score</span></div><div id="risk-list" class="risk-list"></div></article>
+      </section>
+      <section id="agents" class="panel agents-panel"><div class="panel-heading"><div><div class="section-kicker">AGENT POSTURE</div><h2>Production agents</h2></div><span class="panel-caption">Behavioral baseline</span></div><div id="agent-grid" class="agent-grid"></div></section>
+      <section id="events" class="panel events-panel"><div class="panel-heading"><div><div class="section-kicker">AUDIT TRAIL</div><h2>Recent access events</h2></div><button id="clear-filter" class="text-button">Clear filter</button></div><div class="table-wrap"><table><thead><tr><th>Decision</th><th>Agent</th><th>Resource</th><th>Project</th><th>Risk</th><th>Time</th></tr></thead><tbody id="event-table"></tbody></table></div></section>
+    </main>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

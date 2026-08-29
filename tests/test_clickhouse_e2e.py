@@ -27,7 +27,7 @@ from uuid import uuid4
 from gatekeeper.clickhouse_mcp import query_recent_activity, write_access_log
 
 
-async def test_read_connection() -> bool:
+async def run_read_connection() -> bool:
     """Test that READ connection can query data."""
     print("\n" + "="*60)
     print("TEST 1: READ Connection")
@@ -46,7 +46,7 @@ async def test_read_connection() -> bool:
         return False
 
 
-async def test_write_connection() -> bool:
+async def run_write_connection() -> bool:
     """Test that WRITE connection can insert data."""
     print("\n" + "="*60)
     print("TEST 2: WRITE Connection")
@@ -78,7 +78,7 @@ async def test_write_connection() -> bool:
         return False, None
 
 
-async def test_read_after_write(request_id: str) -> bool:
+async def run_read_after_write(request_id: str) -> bool:
     """Test that the written data is visible via READ connection."""
     print("\n" + "="*60)
     print("TEST 3: END-TO-END Integrity")
@@ -147,11 +147,11 @@ async def main():
     results = []
     
     # Test 1: READ connection
-    read_ok = await test_read_connection()
+    read_ok = await run_read_connection()
     results.append(("READ Connection", read_ok))
     
     # Test 2: WRITE connection
-    write_result = await test_write_connection()
+    write_result = await run_write_connection()
     if isinstance(write_result, tuple):
         write_ok, request_id = write_result
     else:
@@ -161,7 +161,7 @@ async def main():
     
     # Test 3: END-TO-END integrity (only if write succeeded)
     if write_ok and request_id:
-        e2e_ok = await test_read_after_write(request_id)
+        e2e_ok = await run_read_after_write(request_id)
         results.append(("END-TO-END Integrity", e2e_ok))
     else:
         print("\n⊘ Skipping END-TO-END test (WRITE connection failed)")

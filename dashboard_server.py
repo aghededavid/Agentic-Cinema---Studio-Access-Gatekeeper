@@ -1,0 +1,180 @@
+"""Local dashboard server for the studio access gatekeeper."""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from datetime import datetime, timedelta, timezone
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse
+
+from dotenv import load_dotenv
+
+from gatekeeper.clickhouse_mcp import query_recent_activity
+
+ROOT = Path(__file__).parent
+DASHBOARD = ROOT / "dashboard"
+AGENTS = ("writer_agent", "renderer_agent", "dealmaker_agent", "promoter_agent")
+
+
+def _demo_rows() -> list[dict]:
+    now = datetime.now(timezone.utc)
+    return [
+        {
+            "request_id": "req-renderer-017",
+            "agent_id": "renderer_agent",
+            "agent_project": "project-atlas",
+            "resource_type": "dailies_bucket",
+            "resource_id": "nightfall-dailies-017",
+            "resource_project": "project-nightfall",
+            "action": "read",
+            "decision": "deny",
+            "risk_score": 0.95,
+            "risk_reasons": ["Cross-project access to sensitive dailies", "No prior history"],
+            "event_time": (now - timedelta(minutes=3)).isoformat(),
+        },
+        {
+            "request_id": "req-dealmaker-204",
+            "agent_id": "dealmaker_agent",
+            "agent_project": "project-atlas",
+            "resource_type": "contract",
+            "resource_id": "atlas-dist-eu-2027",
+            "resource_project": "project-atlas",
+            "action": "write",
+            "decision": "step_up",
+            "risk_score": 0.6,
+            "risk_reasons": ["First contract write action for this agent"],
+            "event_time": (now - timedelta(minutes=11)).isoformat(),
+        },
+        {
+            "request_id": "req-writer-411",
+            "agent_id": "writer_agent",
+            "agent_project": "project-atlas",
+            "resource_type": "story_bible",
+            "resource_id": "atlas-sc-042",
+            "resource_project": "project-atlas",
+            "action": "write",
+            "decision": "allow",
+            "risk_score": 0.05,
+            "risk_reasons": ["Established revision pattern"],
+            "event_time": (now - timedelta(minutes=19)).isoformat(),
+        },
+        {
+            "request_id": "req-promoter-082",
+            "agent_id": "promoter_agent",
+            "agent_project": "project-atlas",
+            "resource_type": "release_calendar",
+            "resource_id": "atlas-theatrical-us",
+            "resource_project": "project-atlas",
+            "action": "read",
+            "decision": "allow",
+            "risk_score": 0.05,
+            "risk_reasons": ["Established calendar lookup pattern"],
+            "event_time": (now - timedelta(minutes=27)).isoformat(),
+        },
+        {
+            "request_id": "req-renderer-014",
+            "agent_id": "renderer_agent",
+            "agent_project": "project-atlas",
+            "resource_type": "dailies_bucket",
+            "resource_id": "atlas-dailies-001",
+            "resource_project": "project-atlas",
+            "action": "read",
+            "decision": "allow",
+            "risk_score": 0.05,
+            "risk_reasons": ["Established dailies access pattern"],
+            "event_time": (now - timedelta(minutes=34)).isoformat(),
+        },
+    ]
+
+
+def _normalise(row: dict, index: int) -> dict:
+    reasons = row.get("risk_reasons", [])
+    if isinstance(reasons, str):
+        reasons = [reasons]
+    return {
+        "request_id": row.get("request_id", f"request-{index}"),
+        "agent_id": row.get("agent_id", "unknown_agent"),
+        "agent_project": row.get("agent_project", "unknown"),
+        "resource_type": row.get("resource_type", "unknown"),
+        "resource_id": row.get("resource_id", "unknown"),
+        "resource_project": row.get("resource_project", "unknown"),
+        "action": row.get("action", "unknown"),
+        "decision": str(row.get("decision", "unknown")).lower(),
+        "risk_score": float(row.get("risk_score", 0)),
+        "risk_reasons": reasons,
+        "event_time": str(row.get("event_time", "")),
+    }
+
+
+def _read_live_rows() -> list[dict]:
+    async def read_all() -> list[dict]:
+        batches = await asyncio.gather(
+            *(query_recent_activity(agent_id, days=30) for agent_id in AGENTS)
+        )
+        return [row for batch in batches for row in batch]
+
+    return [_normalise(row, index) for index, row in enumerate(asyncio.run(read_all()))]
+
+
+def dashboard_payload() -> dict:
+    source = "clickhouse"
+    try:
+        rows = _read_live_rows()
+        if not rows:
+            raise RuntimeError("ClickHouse returned no audit rows")
+    except Exception:
+        rows = _demo_rows()
+        source = "demo"
+
+    rows.sort(key=lambda row: row["event_time"], reverse=True)
+    counts = {decision: sum(row["decision"] == decision for row in rows) for decision in ("allow", "step_up", "deny")}
+    agent_rows = []
+    for agent_id in AGENTS:
+        agent_events = [row for row in rows if row["agent_id"] == agent_id]
+        agent_rows.append({
+            "agent_id": agent_id,
+            "events": len(agent_events),
+            "avg_risk": round(sum(row["risk_score"] for row in agent_events) / len(agent_events), 2) if agent_events else 0,
+            "last_decision": agent_events[0]["decision"] if agent_events else "quiet",
+        })
+
+    return {
+        "source": source,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "totals": {"requests": len(rows), "avg_risk": round(sum(row["risk_score"] for row in rows) / len(rows), 2)},
+        "counts": counts,
+        "agents": agent_rows,
+        "events": rows[:40],
+    }
+
+
+class DashboardHandler(SimpleHTTPRequestHandler):
+    def do_GET(self) -> None:
+        if urlparse(self.path).path == "/api/dashboard":
+            payload = json.dumps(dashboard_payload()).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+        super().do_GET()
+
+    def log_message(self, format: str, *args) -> None:
+        return
+
+
+def main() -> None:
+    load_dotenv(ROOT / ".env")
+    os.chdir(DASHBOARD)
+    port = int(os.getenv("DASHBOARD_PORT", "8765"))
+    server = ThreadingHTTPServer(("127.0.0.1", port), DashboardHandler)
+    print(f"Studio Gatekeeper dashboard: http://127.0.0.1:{port}")
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

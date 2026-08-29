@@ -80,15 +80,18 @@ over impressive and flaky" when it's framed as a decision.
 | Dealmaker | Attempts its first-ever contract *write* (only ever read before) | **step_up** |
 | Promoter | Routine release-calendar traffic | **allow** (baseline) |
 
-## What's stubbed, and why
+## Development mode and production IAM
 
-- **`gatekeeper/cloud_iam.py`** returns a fake token string. Real
-  implementation needs actual GCP service accounts — one per
-  `resource_type`, each with narrow IAM bindings — which don't exist until
-  you provision them. Once they do, wire in the IAM Credentials API's
-  `generateAccessToken`, called via `google.auth.impersonated_credentials`
-  or a direct REST call. This is real infrastructure this scaffold can't
-  fake for you.
+- **`gatekeeper/cloud_iam.py`** calls the IAM Credentials API in production
+   and fails closed if configuration, credentials, or token issuance fails.
+   For deterministic local demos only, set
+   `GATEKEEPER_IAM_MODE=development`; this explicitly enables clearly marked
+   mock tokens. Never use development mode in a deployed environment.
+- **Each agent's real tool logic** (`revise_scene`, `generate_concept_art`,
+   etc.) returns a canned dict rather than actually calling Vertex AI Search,
+   Imagen 3, Document AI, or Gemini TTS. The gatekeeper decision is what this
+   scaffold exists to demonstrate — wire in the real Gemini/Google Cloud calls
+   once the governance layer is solid.
 - **Each agent's real tool logic** (`revise_scene`, `generate_concept_art`,
   etc.) returns a canned dict rather than actually calling Vertex AI
   Search, Imagen 3, Document AI, or Gemini TTS. The gatekeeper decision is

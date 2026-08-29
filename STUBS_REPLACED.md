@@ -193,6 +193,10 @@ export GCP_PROJECT_ID="your-gcp-project"
 
 ## Environment Setup
 
+IAM is production fail-closed by default. For local deterministic demos only,
+set `GATEKEEPER_IAM_MODE=development` to enable clearly marked mock tokens.
+Do not set this in a deployed environment.
+
 ### Required Environment Variables
 
 ```bash

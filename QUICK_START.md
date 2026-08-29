@@ -7,7 +7,7 @@ A complete, end-to-end ADK (Agentic Development Kit) implementation with:
 - ✅ Tool execution
 - ✅ Gatekeeper access control
 - ✅ Session management
-- ✅ No real API credentials needed (everything is mocked for testing)
+- ✅ Deterministic local demos with explicit development-mode mocks
 
 ## Get Started in 2 Minutes
 
@@ -19,6 +19,9 @@ pip install -r requirements.txt
 
 ### Step 2: Run a Demo
 ```bash
+# Local demos explicitly use mock IAM credentials.
+set GATEKEEPER_IAM_MODE=development
+
 # Run the Writer agent
 python run_writer_agent_e2e.py
 
