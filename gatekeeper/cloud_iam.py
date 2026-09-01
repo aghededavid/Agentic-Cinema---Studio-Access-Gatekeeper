@@ -23,6 +23,7 @@ def _service_accounts(project_id: str) -> dict[str, str]:
         "dailies_bucket": f"dailies-sa@{project_id}.iam.gserviceaccount.com",
         "story_bible": f"story-sa@{project_id}.iam.gserviceaccount.com",
         "contract": f"contracts-sa@{project_id}.iam.gserviceaccount.com",
+        "rights_contract": f"contracts-sa@{project_id}.iam.gserviceaccount.com",
         "release_calendar": f"calendar-sa@{project_id}.iam.gserviceaccount.com",
     }
 

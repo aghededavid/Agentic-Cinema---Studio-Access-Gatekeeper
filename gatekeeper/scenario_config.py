@@ -50,6 +50,18 @@ TOOL_RESOURCE_MAP = {
         "resource_id_arg": "contract_id",
         "resource_project_arg": None,
     },
+    "publish_contract": {
+        "resource_type": "rights_contract",
+        "action": "publish",
+        "resource_id_arg": "contract_id",
+        "resource_project_arg": None,
+    },
+    "delete_contract": {
+        "resource_type": "rights_contract",
+        "action": "delete",
+        "resource_id_arg": "contract_id",
+        "resource_project_arg": None,
+    },
     "check_release_calendar": {
         "resource_type": "release_calendar",
         "action": "read",

@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -32,6 +33,12 @@ def _demo_rows() -> list[dict]:
             "decision": "deny",
             "risk_score": 0.95,
             "risk_reasons": ["Cross-project access to sensitive dailies", "No prior history"],
+            "risk_factors": [
+                {"label": "First-time tool", "points": 25, "evidence": "No prior read on this resource type"},
+                {"label": "Sensitive resource", "points": 20, "evidence": "dailies_bucket is protected"},
+                {"label": "Cross-department access", "points": 18, "evidence": "Home: project-atlas; request: project-nightfall"},
+                {"label": "Novel resource", "points": 20, "evidence": "No prior resource/project combination"},
+            ],
             "event_time": (now - timedelta(minutes=3)).isoformat(),
         },
         {
@@ -45,6 +52,11 @@ def _demo_rows() -> list[dict]:
             "decision": "step_up",
             "risk_score": 0.6,
             "risk_reasons": ["First contract write action for this agent"],
+            "risk_factors": [
+                {"label": "First-time tool", "points": 25, "evidence": "No prior write on rights_contract"},
+                {"label": "Sensitive resource", "points": 20, "evidence": "rights_contract is protected"},
+                {"label": "Consequential mutation", "points": 15, "evidence": "write changes contract state"},
+            ],
             "event_time": (now - timedelta(minutes=11)).isoformat(),
         },
         {
@@ -93,6 +105,7 @@ def _normalise(row: dict, index: int) -> dict:
     reasons = row.get("risk_reasons", [])
     if isinstance(reasons, str):
         reasons = [reasons]
+    factors = row.get("risk_factors", []) or _factors_from_reasons(reasons)
     return {
         "request_id": row.get("request_id", f"request-{index}"),
         "agent_id": row.get("agent_id", "unknown_agent"),
@@ -104,8 +117,18 @@ def _normalise(row: dict, index: int) -> dict:
         "decision": str(row.get("decision", "unknown")).lower(),
         "risk_score": float(row.get("risk_score", 0)),
         "risk_reasons": reasons,
+        "risk_factors": factors,
         "event_time": str(row.get("event_time", "")),
     }
+
+
+def _factors_from_reasons(reasons: list[str]) -> list[dict]:
+    factors = []
+    for reason in reasons:
+        match = re.match(r"\+(\d+)\s+([^:]+):\s*(.*)", reason)
+        if match:
+            factors.append({"points": int(match.group(1)), "label": match.group(2), "evidence": match.group(3)})
+    return factors
 
 
 def _read_live_rows() -> list[dict]:
@@ -138,6 +161,8 @@ def dashboard_payload() -> dict:
             "events": len(agent_events),
             "avg_risk": round(sum(row["risk_score"] for row in agent_events) / len(agent_events), 2) if agent_events else 0,
             "last_decision": agent_events[0]["decision"] if agent_events else "quiet",
+            "baseline": _baseline(agent_events),
+            "anomalies": sum(event["decision"] != "allow" for event in agent_events),
         })
 
     return {
@@ -148,6 +173,15 @@ def dashboard_payload() -> dict:
         "agents": agent_rows,
         "events": rows[:40],
     }
+
+
+def _baseline(events: list[dict]) -> list[dict]:
+    counts = {}
+    for event in events:
+        key = f"{event['action']} {event['resource_type'].replace('_', ' ')}"
+        counts[key] = counts.get(key, 0) + 1
+    total = max(1, len(events))
+    return [{"label": label, "percent": round(count / total * 100)} for label, count in sorted(counts.items(), key=lambda item: item[1], reverse=True)[:3]]
 
 
 class DashboardHandler(SimpleHTTPRequestHandler):

@@ -95,7 +95,7 @@ export GCP_LOCATION="us-central1"  # Or your preferred region
 
 ---
 
-### 4. **dealmaker_agent.py - read_contract_terms()**
+### 4. **dealmaker_agent.py - real Firestore contract vertical**
 
 **Before (Stub):**
 ```python
@@ -104,9 +104,9 @@ return {"status": "read", "contract_id": contract_id}
 
 **After (Real API):**
 ```python
-# Uses google.cloud.documentai.DocumentProcessorServiceClient
-# Processes contract PDFs and extracts key terms
-# Returns parsed terms: parties, territory, year, royalty rate, etc.
+# Uses google.cloud.firestore.Client for the canonical contract document
+# Reads terms and persists royalty changes, publication, and deletion
+# The gatekeeper blocks deletion before this tool can execute
 # Requires: GCP_PROJECT_ID, CONTRACT_PROCESSOR_ID
 ```
 
@@ -119,7 +119,7 @@ export CONTRACT_PROCESSOR_ID="your-processor-id"
 
 ---
 
-### 5. **dealmaker_agent.py - update_royalty_rate()**
+### 5. **dealmaker_agent.py - update_royalty_rate(), publish_contract(), delete_contract()**
 
 **Before (Stub):**
 ```python
@@ -129,7 +129,7 @@ return {"status": "updated", "contract_id": contract_id, "new_rate": new_rate}
 **After (Real API):**
 ```python
 # Uses google.cloud.firestore.Client
-# Updates contract document with new royalty rate
+# Reads the current document and updates its royalty rate
 # Stores update timestamp and agent ID for audit
 # Returns confirmation with previous/new rates
 # Requires: GCP_PROJECT_ID, Firestore "contracts" collection

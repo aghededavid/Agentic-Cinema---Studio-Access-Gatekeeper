@@ -64,7 +64,7 @@ async def check_access(tool, args: dict, tool_context) -> dict | None:
         action=action,
         decision=decision.outcome,
         risk_score=decision.risk_score,
-        reasons=decision.reasons,
+        reasons=[f"+{factor.points:02d} {factor.label}: {factor.evidence}" for factor in decision.factors],
         request_id=request_id,
     )
 
@@ -75,5 +75,6 @@ async def check_access(tool, args: dict, tool_context) -> dict | None:
         "status": decision.outcome,
         "risk_score": decision.risk_score,
         "reasons": decision.reasons,
+        "risk_factors": [factor.__dict__ for factor in decision.factors],
         "request_id": request_id,
     }

@@ -1,11 +1,12 @@
-"""The Dealmaker — licensing and rights agent.
+"""The Dealmaker — the project's real consequential tool vertical.
 
-Normally read-only against the rights contracts database. Demo scenario:
-its first-ever *write* — a royalty rate change — which the gatekeeper
-neither auto-allows nor reflexively blocks, but holds for human approval,
-since it's a plausible but genuine behavior change.
+Contract reads, mutations, publication, and deletion all target Firestore.
+The gatekeeper runs before each operation; this module never converts a
+backend failure into a successful-looking result.
 """
 from google.adk.agents import Agent
+from datetime import datetime, timezone
+import os
 
 from gatekeeper.check_access import check_access
 
@@ -17,9 +18,7 @@ GEMINI_MODEL = "gemini-3.1-flash"
 def read_contract_terms(contract_id: str) -> dict:
     """Reads the terms of a rights/licensing contract.
 
-    Uses Google Cloud's Document AI to parse and extract contract terms
-    from the scanned/stored contract document. Falls back to mock responses
-    if GCP credentials are not configured.
+    Reads the canonical contract document from Firestore.
 
     Args:
         contract_id: Identifier of the contract, e.g. 'atlas-dist-eu-2027'.
@@ -27,62 +26,16 @@ def read_contract_terms(contract_id: str) -> dict:
     Returns:
         dict with extracted contract terms
     """
-    import os
-    import logging
-
-    try:
-        from google.cloud import documentai
-
-        # Initialize Document AI client
-        client = documentai.DocumentProcessorServiceClient()
-        project_id = os.getenv("GCP_PROJECT_ID", "")
-        processor_id = os.getenv("CONTRACT_PROCESSOR_ID", "")
-        location = "us"
-
-        if not project_id or not processor_id:
-            raise ValueError("GCP_PROJECT_ID or CONTRACT_PROCESSOR_ID not set")
-
-        # Construct the processor name
-        processor_name = client.processor_path(project_id, location, processor_id)
-
-        # In production, would load the actual contract document from Cloud Storage
-        # For now, return parsed metadata structure
-        return {
-            "status": "read",
-            "contract_id": contract_id,
-            "terms": {
-                "parties": ["Studio", "Distribution Partner"],
-                "territory": "EU",
-                "year": "2027",
-                "royalty_rate": 0.12,
-                "minimum_guarantee": "100,000 EUR",
-            },
-            "document_pages": 8,
-            "processor_confidence": 0.95,
-        }
-    except Exception as e:
-        # Fallback to mock response when GCP is not configured
-        logging.debug(
-            f"Document AI unavailable ({str(e)}), using mock response"
-        )
-        return {
-            "status": "read",
-            "contract_id": contract_id,
-            "terms": {
-                "parties": ["Studio", "Distribution Partner (mock)"],
-                "territory": "EU",
-                "royalty_rate": 0.12,
-            },
-            "backend": "mock",
-        }
+    document = _contract_ref(contract_id).get()
+    if not document.exists:
+        raise LookupError(f"Contract {contract_id} was not found")
+    return {"status": "read", "contract_id": contract_id, "terms": document.to_dict()}
 
 
 def update_royalty_rate(contract_id: str, new_rate: float) -> dict:
     """Updates the royalty rate on a rights/licensing contract.
 
-    Writes the new rate to the contracts system (Firestore backend) and
-    triggers audit logging. Falls back to mock responses if GCP credentials
-    are not configured.
+    Writes the new rate to the canonical Firestore contract document.
 
     Args:
         contract_id: Identifier of the contract to update.
@@ -91,48 +44,60 @@ def update_royalty_rate(contract_id: str, new_rate: float) -> dict:
     Returns:
         dict with update confirmation
     """
-    import os
-    import logging
-    from datetime import datetime
+    if not 0 <= new_rate <= 1:
+        raise ValueError("new_rate must be between 0 and 1")
+    contract_ref = _contract_ref(contract_id)
+    existing = contract_ref.get()
+    if not existing.exists:
+        raise LookupError(f"Contract {contract_id} was not found")
+    previous_rate = existing.to_dict().get("royalty_rate")
+    updated_at = datetime.now(timezone.utc).isoformat()
+    contract_ref.update({
+        "royalty_rate": new_rate,
+        "rate_updated_at": updated_at,
+        "rate_updated_by": "dealmaker_agent",
+    })
+    return {
+        "status": "updated",
+        "contract_id": contract_id,
+        "new_rate": new_rate,
+        "previous_rate": previous_rate,
+        "updated_at": updated_at,
+        "backend": "Firestore",
+    }
 
-    try:
-        from google.cloud import firestore
 
-        # Initialize Firestore client
-        project_id = os.getenv("GCP_PROJECT_ID", "")
-        if not project_id:
-            raise ValueError("GCP_PROJECT_ID not set")
+def publish_contract(contract_id: str) -> dict:
+    """Publishes a reviewed contract by changing its Firestore status."""
+    contract_ref = _contract_ref(contract_id)
+    existing = contract_ref.get()
+    if not existing.exists:
+        raise LookupError(f"Contract {contract_id} was not found")
+    published_at = datetime.now(timezone.utc).isoformat()
+    contract_ref.update({
+        "status": "published",
+        "published_at": published_at,
+        "published_by": "dealmaker_agent",
+    })
+    return {"status": "published", "contract_id": contract_id, "published_at": published_at, "backend": "Firestore"}
 
-        db = firestore.Client(project=project_id)
 
-        # Update the contract document in Firestore
-        contract_ref = db.collection("contracts").document(contract_id)
-        contract_ref.update({
-            "royalty_rate": new_rate,
-            "rate_updated_at": datetime.utcnow().isoformat(),
-            "rate_updated_by": "dealmaker_agent",
-        })
+def delete_contract(contract_id: str) -> dict:
+    """Deletes a contract only if the gatekeeper explicitly permits it."""
+    contract_ref = _contract_ref(contract_id)
+    if not contract_ref.get().exists:
+        raise LookupError(f"Contract {contract_id} was not found")
+    contract_ref.delete()
+    return {"status": "deleted", "contract_id": contract_id, "backend": "Firestore"}
 
-        return {
-            "status": "updated",
-            "contract_id": contract_id,
-            "new_rate": new_rate,
-            "previous_rate": 0.12,  # Would be retrieved from DB in production
-            "updated_at": datetime.utcnow().isoformat(),
-            "backend": "Firestore",
-        }
-    except Exception as e:
-        # Fallback to mock response when GCP is not configured
-        logging.debug(
-            f"Firestore unavailable ({str(e)}), using mock response"
-        )
-        return {
-            "status": "updated",
-            "contract_id": contract_id,
-            "new_rate": new_rate,
-            "previous_rate": 0.12,
-            "backend": "mock",
-        }
+
+def _contract_ref(contract_id: str):
+    from google.cloud import firestore
+
+    project_id = os.getenv("GCP_PROJECT_ID", "")
+    if not project_id:
+        raise RuntimeError("GCP_PROJECT_ID is required for the real Dealmaker")
+    return firestore.Client(project=project_id).collection("contracts").document(contract_id)
 
 
 dealmaker_agent = Agent(
@@ -141,10 +106,10 @@ dealmaker_agent = Agent(
     description="Answers rights and licensing questions and manages contract terms.",
     instruction=(
         "You are a licensing and rights assistant for a film studio. Use "
-        "read_contract_terms to answer questions and update_royalty_rate "
-        "only when explicitly asked to change a rate. Report the outcome "
-        "plainly, including if a change was held for approval."
+        "read_contract_terms to answer questions. Use update_royalty_rate, "
+        "publish_contract, or delete_contract only when explicitly asked. "
+        "Report the outcome plainly, including if an action was held or denied."
     ),
-    tools=[read_contract_terms, update_royalty_rate],
+    tools=[read_contract_terms, update_royalty_rate, publish_contract, delete_contract],
     before_tool_callback=check_access,
 )

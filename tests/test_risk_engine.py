@@ -106,3 +106,67 @@ def test_same_project_novel_resource_type_is_step_up_not_denied():
         history=[],
     )
     assert decision.outcome == "step_up"
+
+
+def test_frequency_spike_is_flagged_as_unusual_activity():
+    """A sharp burst in the last hour should stand out against the agent's
+    slower longer-term pattern."""
+    history = [
+        {"resource_type": "story_bible", "resource_id": f"atlas-sc-{i:03d}", "resource_project": "project-atlas", "action": "write", "decision": "allow", "event_time": f"2026-09-01T{hour:02d}:00:00Z"}
+        for hour, i in zip(range(0, 8), range(1, 9))
+    ] + [
+        {"resource_type": "story_bible", "resource_id": f"atlas-sc-burst-{i:03d}", "resource_project": "project-atlas", "action": "write", "decision": "allow", "event_time": "2026-09-01T10:00:00Z"}
+        for i in range(1, 21)
+    ]
+    decision = evaluate_risk(
+        agent_id="writer_agent",
+        resource_type="story_bible",
+        resource_id="atlas-sc-042",
+        resource_project="project-atlas",
+        action="write",
+        history=history,
+    )
+    assert decision.outcome == "step_up"
+    assert any(f.label == "Frequency deviation" for f in decision.factors)
+
+
+def test_stale_activity_is_downweighted_against_current_risk():
+    """Old behavior should not dominate a fresh request; stale history
+    should add a recency penalty rather than looking established."""
+    history = [{
+        "resource_type": "story_bible",
+        "resource_id": "atlas-sc-001",
+        "resource_project": "project-atlas",
+        "action": "write",
+        "decision": "allow",
+        "event_time": "2025-03-01T09:00:00Z",
+    }]
+    decision = evaluate_risk(
+        agent_id="writer_agent",
+        resource_type="story_bible",
+        resource_id="atlas-sc-042",
+        resource_project="project-atlas",
+        action="write",
+        history=history,
+    )
+    assert any(f.label == "Recency" for f in decision.factors)
+
+
+def test_sequence_anomaly_detects_unusual_transition_chain():
+    """A request that breaks the agent's recent sequence should be treated as
+    a behavioral anomaly even if the resource type itself looks familiar."""
+    history = [
+        {"resource_type": "release_calendar", "resource_id": "atlas-release-001", "resource_project": "project-atlas", "action": "read", "decision": "allow", "event_time": "2026-09-01T08:00:00Z"},
+        {"resource_type": "release_calendar", "resource_id": "atlas-release-002", "resource_project": "project-atlas", "action": "read", "decision": "allow", "event_time": "2026-09-01T08:05:00Z"},
+        {"resource_type": "campaign", "resource_id": "atlas-campaign-001", "resource_project": "project-atlas", "action": "read", "decision": "allow", "event_time": "2026-09-01T08:10:00Z"},
+        {"resource_type": "campaign", "resource_id": "atlas-campaign-001", "resource_project": "project-atlas", "action": "publish", "decision": "allow", "event_time": "2026-09-01T08:15:00Z"},
+    ]
+    decision = evaluate_risk(
+        agent_id="promoter_agent",
+        resource_type="rights_contract",
+        resource_id="atlas-dist-007",
+        resource_project="project-atlas",
+        action="publish",
+        history=history,
+    )
+    assert any(f.label == "Sequence anomaly" for f in decision.factors)
