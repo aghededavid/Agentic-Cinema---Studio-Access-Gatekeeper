@@ -14,17 +14,88 @@ tests/test_risk_engine.py, which exercises the logic underneath this
 without touching ADK at all.
 """
 import uuid
+from threading import Lock
+from typing import Any
 
-from .clickhouse_mcp import query_recent_activity, write_access_log
+from .clickhouse_mcp import query_behavioral_profile, query_sequence_signature, write_access_log
 from .cloud_iam import issue_scoped_credential
 from .risk_engine import evaluate_risk
 from .scenario_config import AGENT_HOME_PROJECT, TOOL_RESOURCE_MAP
 
+_PENDING_APPROVALS: dict[str, dict[str, Any]] = {}
+_APPROVAL_LOCK = Lock()
+
+
+def create_pending_approval(request_id: str, *, agent_id: str, action: str, tool_name: str, args: dict, decision: dict) -> dict:
+    with _APPROVAL_LOCK:
+        _PENDING_APPROVALS[request_id] = {
+            "request_id": request_id,
+            "agent_id": agent_id,
+            "action": action,
+            "tool_name": tool_name,
+            "args": args,
+            "decision": decision,
+            "status": "pending",
+            "approved": False,
+            "created_at": str(uuid.uuid4()),
+        }
+    return _PENDING_APPROVALS[request_id]
+
+
+def approve_pending_request(request_id: str) -> dict:
+    with _APPROVAL_LOCK:
+        approval = _PENDING_APPROVALS.get(request_id)
+        if approval is None:
+            return {"status": "not_found", "request_id": request_id}
+        approval["status"] = "approved"
+        approval["approved"] = True
+        return {"status": "approved", "request_id": request_id, "agent_id": approval["agent_id"], "tool_name": approval["tool_name"]}
+
+
+def deny_pending_request(request_id: str) -> dict:
+    with _APPROVAL_LOCK:
+        approval = _PENDING_APPROVALS.get(request_id)
+        if approval is None:
+            return {"status": "not_found", "request_id": request_id}
+        approval["status"] = "denied"
+        approval["approved"] = False
+        return {"status": "denied", "request_id": request_id, "agent_id": approval["agent_id"], "tool_name": approval["tool_name"]}
+
 
 async def check_access(tool, args: dict, tool_context) -> dict | None:
+    approval_request_id = args.get("_approval_request_id")
+    if approval_request_id:
+        with _APPROVAL_LOCK:
+            approval = _PENDING_APPROVALS.get(approval_request_id)
+        if approval is not None and approval.get("status") == "approved":
+            approval_entry = approval["decision"]
+            resource_type = approval_entry.get("resource_type", "unknown")
+            resource_project = approval_entry.get("resource_project", "unknown")
+            await write_access_log(
+                agent_id=approval["agent_id"],
+                agent_project=AGENT_HOME_PROJECT.get(approval["agent_id"], "unknown"),
+                resource_type=resource_type,
+                resource_id=approval["args"].get("contract_id", approval["args"].get("scene_id", "unknown")),
+                resource_project=resource_project,
+                action=approval["action"],
+                decision="allow",
+                risk_score=float(approval_entry.get("risk_score", 0.0)),
+                reasons=[str(r) for r in approval_entry.get("reasons", [])],
+                request_id=approval_request_id,
+                decision_source="human",
+                execution_status="approved_then_executed",
+            )
+            issue_scoped_credential(
+                agent_id=approval["agent_id"],
+                resource_type=resource_type,
+                resource_project=resource_project,
+            )
+            return None
+        if approval is not None and approval.get("status") == "denied":
+            return {"status": "denied", "request_id": approval_request_id, "approval_required": True, "message": "This request was denied by a human reviewer."}
+
     mapping = TOOL_RESOURCE_MAP.get(tool.name)
     if mapping is None:
-        # Not a governed tool (no resource impact) — let it through as-is.
         return None
 
     agent_id = tool_context.agent_name
@@ -38,23 +109,28 @@ async def check_access(tool, args: dict, tool_context) -> dict | None:
     )
 
     request_id = str(uuid.uuid4())
-    history = await query_recent_activity(agent_id)
+    behavior_profile = await query_behavioral_profile(agent_id)
+    sequence_signature = await query_sequence_signature(agent_id)
     decision = evaluate_risk(
         agent_id=agent_id,
         resource_type=resource_type,
         resource_id=resource_id,
         resource_project=resource_project,
         action=action,
-        history=history,
+        history=behavior_profile,
+        sequence_signature=sequence_signature,
     )
 
-    if decision.outcome == "allow":
-        issue_scoped_credential(
-            agent_id=agent_id,
-            resource_type=resource_type,
-            resource_project=resource_project,
-        )
+    decision_source = "policy"
+    if decision.outcome == "allow" and any(
+        h.get("resource_type") == resource_type and h.get("resource_project") == resource_project
+        for h in behavior_profile
+    ):
+        decision_source = "behavior"
+    if decision.outcome == "step_up":
+        decision_source = "human" if any(f.label == "First-time tool" for f in decision.factors) else "policy"
 
+    execution_status = "executed" if decision.outcome == "allow" else "not_executed"
     await write_access_log(
         agent_id=agent_id,
         agent_project=AGENT_HOME_PROJECT.get(agent_id, "unknown"),
@@ -66,10 +142,45 @@ async def check_access(tool, args: dict, tool_context) -> dict | None:
         risk_score=decision.risk_score,
         reasons=[f"+{factor.points:02d} {factor.label}: {factor.evidence}" for factor in decision.factors],
         request_id=request_id,
+        decision_source=decision_source,
+        execution_status=execution_status,
     )
 
     if decision.outcome == "allow":
+        issue_scoped_credential(
+            agent_id=agent_id,
+            resource_type=resource_type,
+            resource_project=resource_project,
+        )
         return None
+
+    if decision.outcome == "step_up":
+        pending = create_pending_approval(
+            request_id,
+            agent_id=agent_id,
+            action=action,
+            tool_name=tool.name,
+            args=args,
+            decision={
+                "status": decision.outcome,
+                "risk_score": decision.risk_score,
+                "reasons": decision.reasons,
+                "risk_factors": [factor.__dict__ for factor in decision.factors],
+                "resource_type": resource_type,
+                "resource_project": resource_project,
+            },
+        )
+        return {
+            "status": "step_up",
+            "approval_required": True,
+            "risk_score": decision.risk_score,
+            "reasons": decision.reasons,
+            "risk_factors": [factor.__dict__ for factor in decision.factors],
+            "request_id": request_id,
+            "message": "Approval required before this operation can continue.",
+            "approval_url": f"/approval/{request_id}",
+            "approval_payload": pending,
+        }
 
     return {
         "status": decision.outcome,

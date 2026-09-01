@@ -51,6 +51,8 @@ async def test_write_access_log_batch_uses_single_insert(monkeypatch):
 
     sql = captured["sql"]
     assert "INSERT INTO access_log" in sql
+    assert "decision_source" in sql
+    assert "execution_status" in sql
     assert "VALUES (" in sql
     assert sql.count("VALUES") == 1
     assert "req-1" in sql

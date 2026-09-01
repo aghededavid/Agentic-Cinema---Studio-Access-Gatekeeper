@@ -24,10 +24,15 @@ rather than ADK's `McpToolset`. That's deliberate: `McpToolset` hands a
 tool to the *agent's own LLM reasoning* to call when it decides to. The
 enforcement path shouldn't go through LLM tool-selection at all — every SQL
 statement in `gatekeeper/clickhouse_mcp.py` is built from typed function
-arguments in that file, never from model-generated text. (`McpToolset` is
-still worth knowing about — `google.adk.tools.mcp_tool.McpToolset` — if you
-want an agent to query ClickHouse as part of its own reasoning elsewhere in
-the project, just not for this enforcement path.)
+arguments in that file, never from model-generated text. For the read side,
+we intentionally push a meaningful aggregate into ClickHouse before Python
+computes the decision: `query_behavioral_profile()` rolls recent access rows
+into a per-resource-type/per-action summary (`requests`, `last_seen`,
+`projects`) and the risk engine consumes that behavioral baseline instead of
+a raw pile of audit rows. (`McpToolset` is still worth knowing about —
+`google.adk.tools.mcp_tool.McpToolset` — if you want an agent to query
+ClickHouse as part of its own reasoning elsewhere in the project, just not
+for this enforcement path.)
 
 
 

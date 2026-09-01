@@ -161,6 +161,96 @@ async def _run_query(
             )
 
 
+async def query_behavioral_profile(agent_id: str, days: int = 30) -> list[dict]:
+    """Return the agent's recent behavior as an aggregated ClickHouse profile.
+
+    This does more of the analytical work in ClickHouse by rolling the raw audit
+    rows up to a per-resource-type/per-action summary: how often the agent has
+    touched a pattern, when it last did, and how many distinct projects it has
+    used for that pattern. The Python risk engine then consumes this profile as
+    a compact behavioral baseline rather than a raw pile of request rows.
+    """
+    sql = (
+        "SELECT resource_type, resource_project, action, "
+        "count() AS requests, max(event_time) AS last_seen, "
+        "countDistinct(resource_project) AS projects "
+        "FROM access_log "
+        f"WHERE agent_id = '{_escape(agent_id)}' "
+        f"AND event_time >= now() - INTERVAL {int(days)} DAY "
+        "GROUP BY resource_type, resource_project, action "
+        "ORDER BY requests DESC, last_seen DESC"
+    )
+    rows = await _run_query(_read_server_params(), sql)
+    return [
+        {
+            "resource_type": row.get("resource_type"),
+            "resource_project": row.get("resource_project"),
+            "action": row.get("action"),
+            "requests": int(row.get("requests", 0)),
+            "last_seen": row.get("last_seen"),
+            "event_time": row.get("last_seen"),
+            "projects": int(row.get("projects", 0)),
+        }
+        for row in rows
+    ]
+
+
+async def query_sequence_signature(agent_id: str, days: int = 30) -> list[dict]:
+    """Compute the agent's usual multi-step behavior as a ClickHouse sequence signature.
+
+    This aggregates recent actions into ordered 3-step sequences like
+    "release_calendar::read -> campaign::read -> campaign::publish" so the risk
+    engine can compare the current request against the agent's established flow.
+    """
+    sql = (
+        "WITH ordered AS ("
+        "  SELECT "
+        "    agent_id, "
+        "    resource_type, "
+        "    action, "
+        "    event_time, "
+        "    row_number() OVER (PARTITION BY agent_id ORDER BY event_time) AS rn "
+        "  FROM access_log "
+        f"  WHERE agent_id = '{_escape(agent_id)}' "
+        f"    AND event_time >= now() - INTERVAL {int(days)} DAY "
+        "), "
+        "step_window AS ("
+        "  SELECT "
+        "    agent_id, "
+        "    concat(resource_type, '::', action) AS step, "
+        "    rn, "
+        "    event_time "
+        "  FROM ordered "
+        ") "
+        "SELECT "
+        "  concat(step1, ' -> ', step2, ' -> ', step3) AS sequence_signature, "
+        "  count() AS occurrences, "
+        "  max(event_time) AS last_seen "
+        "FROM ("
+        "  SELECT "
+        "    agent_id, "
+        "    step AS step1, "
+        "    lead(step, 1) OVER (PARTITION BY agent_id ORDER BY rn) AS step2, "
+        "    lead(step, 2) OVER (PARTITION BY agent_id ORDER BY rn) AS step3, "
+        "    event_time "
+        "  FROM step_window "
+        ") "
+        "WHERE step1 IS NOT NULL AND step2 IS NOT NULL AND step3 IS NOT NULL "
+        "GROUP BY agent_id, sequence_signature "
+        "ORDER BY occurrences DESC, last_seen DESC "
+        "LIMIT 20"
+    )
+    rows = await _run_query(_read_server_params(), sql)
+    return [
+        {
+            "sequence_signature": row.get("sequence_signature"),
+            "occurrences": int(row.get("occurrences", 0)),
+            "last_seen": row.get("last_seen"),
+        }
+        for row in rows
+    ]
+
+
 async def query_recent_activity(agent_id: str, days: int = 30) -> list[dict]:
     """Read path. Always goes through the read-scoped connection.
 
@@ -190,6 +280,8 @@ async def query_recent_activity(agent_id: str, days: int = 30) -> list[dict]:
         "resource_project",
         "action",
         "decision",
+        "decision_source",
+        "execution_status",
         "risk_score",
         "risk_reasons",
         "event_time",
@@ -199,7 +291,8 @@ async def query_recent_activity(agent_id: str, days: int = 30) -> list[dict]:
         row if isinstance(row, dict) else dict(zip(columns, row))
         for row in rows
     ]
-    
+
+
 async def write_access_log_batch(rows: list[dict]) -> None:
     """Insert many rows in one SQL statement to avoid repeated MCP startup.
 
@@ -217,8 +310,8 @@ async def write_access_log_batch(rows: list[dict]) -> None:
 
     base_columns = [
         "agent_id", "agent_project", "resource_type", "resource_id",
-        "resource_project", "action", "decision", "risk_score",
-        "risk_reasons", "request_id",
+        "resource_project", "action", "decision", "decision_source",
+        "execution_status", "risk_score", "risk_reasons", "request_id",
     ]
     columns = base_columns + ["event_time"] if has_event_time else base_columns
 
@@ -235,6 +328,8 @@ async def write_access_log_batch(rows: list[dict]) -> None:
             f"'{_escape(str(row['resource_project']))}'",
             f"'{_escape(str(row['action']))}'",
             f"'{_escape(str(row['decision']))}'",
+            f"'{_escape(str(row.get('decision_source', 'system')))}'",
+            f"'{_escape(str(row.get('execution_status', 'not_executed')))}'",
             str(float(row["risk_score"])),
             reasons_sql,
             f"'{_escape(str(row['request_id']))}'",
@@ -269,6 +364,8 @@ async def write_access_log(
     reasons: list[str],
     request_id: str,
     event_time: datetime | None = None,
+    decision_source: str = "system",
+    execution_status: str = "not_executed",
 ) -> None:
     """Write path. Always goes through the write-scoped connection.
 
@@ -285,6 +382,8 @@ async def write_access_log(
             "resource_project": resource_project,
             "action": action,
             "decision": decision,
+            "decision_source": decision_source,
+            "execution_status": execution_status,
             "risk_score": risk_score,
             "risk_reasons": reasons,
             "request_id": request_id,

@@ -161,6 +161,9 @@ def test_sequence_anomaly_detects_unusual_transition_chain():
         {"resource_type": "campaign", "resource_id": "atlas-campaign-001", "resource_project": "project-atlas", "action": "read", "decision": "allow", "event_time": "2026-09-01T08:10:00Z"},
         {"resource_type": "campaign", "resource_id": "atlas-campaign-001", "resource_project": "project-atlas", "action": "publish", "decision": "allow", "event_time": "2026-09-01T08:15:00Z"},
     ]
+    sequence_signature = [
+        {"sequence_signature": "release_calendar::read -> campaign::read -> campaign::publish", "occurrences": 12, "last_seen": "2026-09-01T08:15:00Z"},
+    ]
     decision = evaluate_risk(
         agent_id="promoter_agent",
         resource_type="rights_contract",
@@ -168,5 +171,6 @@ def test_sequence_anomaly_detects_unusual_transition_chain():
         resource_project="project-atlas",
         action="publish",
         history=history,
+        sequence_signature=sequence_signature,
     )
     assert any(f.label == "Sequence anomaly" for f in decision.factors)

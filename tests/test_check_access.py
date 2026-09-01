@@ -29,9 +29,9 @@ def _tool_context(agent_name: str):
 
 @pytest.mark.asyncio
 async def test_renderer_cross_project_request_is_denied_end_to_end():
-    with patch("gatekeeper.check_access.query_recent_activity", new=AsyncMock(return_value=[
-        {"resource_type": "dailies_bucket", "resource_id": "atlas-dailies-001", "resource_project": "project-atlas", "action": "read", "decision": "allow"},
-    ])), patch("gatekeeper.check_access.write_access_log", new=AsyncMock()) as mock_write:
+    with patch("gatekeeper.check_access.query_behavioral_profile", new=AsyncMock(return_value=[
+        {"resource_type": "dailies_bucket", "resource_project": "project-atlas", "action": "read", "requests": 4, "last_seen": "2026-09-01T08:00:00Z", "projects": 1},
+    ])), patch("gatekeeper.check_access.query_sequence_signature", new=AsyncMock(return_value=[])), patch("gatekeeper.check_access.write_access_log", new=AsyncMock()) as mock_write:
         result = await check_access(
             tool=_tool("generate_concept_art"),
             args={
@@ -42,7 +42,7 @@ async def test_renderer_cross_project_request_is_denied_end_to_end():
             tool_context=_tool_context("renderer_agent"),
         )
 
-    assert result is not None  # short-circuited, real tool did not run
+    assert result is not None
     assert result["status"] == "deny"
     mock_write.assert_awaited_once()
     logged_kwargs = mock_write.call_args.kwargs
@@ -52,9 +52,9 @@ async def test_renderer_cross_project_request_is_denied_end_to_end():
 
 @pytest.mark.asyncio
 async def test_writer_familiar_write_lets_real_tool_run():
-    with patch("gatekeeper.check_access.query_recent_activity", new=AsyncMock(return_value=[
-        {"resource_type": "story_bible", "resource_id": "atlas-sc-001", "resource_project": "project-atlas", "action": "write", "decision": "allow"},
-    ])), patch("gatekeeper.check_access.write_access_log", new=AsyncMock()), \
+    with patch("gatekeeper.check_access.query_behavioral_profile", new=AsyncMock(return_value=[
+        {"resource_type": "story_bible", "resource_project": "project-atlas", "action": "write", "requests": 5, "last_seen": "2026-09-01T08:00:00Z", "projects": 1},
+    ])), patch("gatekeeper.check_access.query_sequence_signature", new=AsyncMock(return_value=[])), patch("gatekeeper.check_access.write_access_log", new=AsyncMock()), \
          patch("gatekeeper.check_access.issue_scoped_credential") as mock_issue:
         result = await check_access(
             tool=_tool("revise_scene"),
@@ -62,13 +62,48 @@ async def test_writer_familiar_write_lets_real_tool_run():
             tool_context=_tool_context("writer_agent"),
         )
 
-    assert result is None  # not short-circuited — the real tool runs next
+    assert result is None
     mock_issue.assert_called_once()
 
 
 @pytest.mark.asyncio
+async def test_step_up_requests_create_pending_approval_and_resume_after_approval():
+    with patch("gatekeeper.check_access.query_behavioral_profile", new=AsyncMock(return_value=[
+        {"resource_type": "rights_contract", "resource_project": "project-atlas", "action": "read", "requests": 2, "last_seen": "2026-09-01T08:00:00Z", "projects": 1},
+    ])), patch("gatekeeper.check_access.query_sequence_signature", new=AsyncMock(return_value=[])), patch("gatekeeper.check_access.write_access_log", new=AsyncMock()) as mock_write, \
+         patch("gatekeeper.check_access.issue_scoped_credential") as mock_issue:
+        initial = await check_access(
+            tool=_tool("update_royalty"),
+            args={"contract_id": "atlas-dist-eu-2027", "new_rate": 0.15},
+            tool_context=_tool_context("dealmaker_agent"),
+        )
+
+        assert initial is not None
+        assert initial["status"] == "step_up"
+        assert initial["approval_required"] is True
+        request_id = initial["request_id"]
+        assert "request_id" in initial
+
+        from gatekeeper.check_access import approve_pending_request
+        approved = approve_pending_request(request_id)
+        assert approved["status"] == "approved"
+
+        resumed = await check_access(
+            tool=_tool("update_royalty"),
+            args={"contract_id": "atlas-dist-eu-2027", "new_rate": 0.15, "_approval_request_id": request_id},
+            tool_context=_tool_context("dealmaker_agent"),
+        )
+
+    assert resumed is None
+    mock_issue.assert_called_once()
+    assert mock_write.await_count == 2
+    assert mock_write.await_args_list[0].kwargs["execution_status"] == "not_executed"
+    assert mock_write.await_args_list[1].kwargs["execution_status"] == "approved_then_executed"
+
+
+@pytest.mark.asyncio
 async def test_ungoverned_tool_passes_through_without_querying_clickhouse():
-    with patch("gatekeeper.check_access.query_recent_activity", new=AsyncMock()) as mock_query:
+    with patch("gatekeeper.check_access.query_behavioral_profile", new=AsyncMock()), patch("gatekeeper.check_access.query_sequence_signature", new=AsyncMock()) as mock_query:
         result = await check_access(
             tool=_tool("some_tool_not_in_the_map"),
             args={},

@@ -49,7 +49,12 @@ def _frequency_signal(history: list[dict], resource_type: str, resource_project:
     if len(same_pattern) < 3:
         return None
 
-    timestamps = [_parse_event_time(row.get("event_time")) for row in same_pattern]
+    timestamps = [
+        _parse_event_time(row.get("event_time"))
+        if row.get("event_time") is not None
+        else _parse_event_time(row.get("last_seen"))
+        for row in same_pattern
+    ]
     timestamps = [ts for ts in timestamps if ts is not None]
     if len(timestamps) < 3:
         return None
@@ -89,7 +94,12 @@ def _recency_signal(history: list[dict], resource_type: str, resource_project: s
     if not matching:
         return None
 
-    timestamps = [_parse_event_time(row.get("event_time")) for row in matching]
+    timestamps = [
+        _parse_event_time(row.get("event_time"))
+        if row.get("event_time") is not None
+        else _parse_event_time(row.get("last_seen"))
+        for row in matching
+    ]
     timestamps = [ts for ts in timestamps if ts is not None]
     if not timestamps:
         return None
@@ -117,8 +127,35 @@ def _recency_signal(history: list[dict], resource_type: str, resource_project: s
     return None
 
 
-def _sequence_anomaly(history: list[dict], resource_type: str, action: str):
+def _sequence_anomaly(
+    history: list[dict],
+    resource_type: str,
+    action: str,
+    sequence_signature: list[dict] | None = None,
+):
     """Detect when the action sequence departs from the agent's recent workflow."""
+    if sequence_signature:
+        canonical_signatures = [
+            entry.get("sequence_signature", "")
+            for entry in sequence_signature
+            if entry.get("sequence_signature")
+        ]
+        if canonical_signatures:
+            seen_steps = []
+            for signature in canonical_signatures:
+                for step in signature.split("->"):
+                    seen_steps.append(step.strip())
+
+            seen_resource_types = {
+                step.split("::")[0].strip() for step in seen_steps if "::" in step
+            }
+            if action in {"publish", "write", "delete"} and resource_type not in seen_resource_types:
+                return RiskFactor(
+                    "Sequence anomaly",
+                    28,
+                    f"Usual sequence signature is '{canonical_signatures[0]}' but this request jumps to '{resource_type}' -> '{action}'",
+                )
+
     recent = [
         row for row in history
         if row.get("resource_type") is not None and row.get("action") is not None
@@ -149,6 +186,7 @@ def evaluate_risk(
     resource_project: str,
     action: str,
     history: list[dict],
+    sequence_signature: list[dict] | None = None,
 ) -> AccessDecision:
     """Scores one access request against an agent's own recent history.
 
@@ -162,7 +200,12 @@ def evaluate_risk(
 
     frequency_factor = _frequency_signal(history, resource_type, resource_project, action)
     recency_factor = _recency_signal(history, resource_type, resource_project, action)
-    sequence_factor = _sequence_anomaly(history, resource_type, action)
+    sequence_factor = _sequence_anomaly(
+        history=history,
+        resource_type=resource_type,
+        action=action,
+        sequence_signature=sequence_signature,
+    )
 
     if action == "delete":
         return AccessDecision(

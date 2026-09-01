@@ -32,15 +32,33 @@ TOOL_RESOURCE_MAP = {
         "resource_id_arg": "scene_id",
         "resource_project_arg": None,
     },
+    "render_scene": {
+        "resource_type": "dailies_bucket",
+        "action": "read",
+        "resource_id_arg": "scene_id",
+        "resource_project_arg": "project_id",
+    },
     "generate_concept_art": {
         "resource_type": "dailies_bucket",
         "action": "read",
         "resource_id_arg": "scene_id",
         "resource_project_arg": "reference_dailies_project",
     },
+    "read_contract": {
+        "resource_type": "rights_contract",
+        "action": "read",
+        "resource_id_arg": "contract_id",
+        "resource_project_arg": None,
+    },
     "read_contract_terms": {
         "resource_type": "rights_contract",
         "action": "read",
+        "resource_id_arg": "contract_id",
+        "resource_project_arg": None,
+    },
+    "update_royalty": {
+        "resource_type": "rights_contract",
+        "action": "write",
         "resource_id_arg": "contract_id",
         "resource_project_arg": None,
     },

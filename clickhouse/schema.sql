@@ -29,6 +29,8 @@ CREATE TABLE IF NOT EXISTS agentic_cinema.access_log
     resource_project  LowCardinality(String),
     action            LowCardinality(String),
     decision          LowCardinality(String),
+    decision_source   LowCardinality(String),
+    execution_status  LowCardinality(String),
     risk_score        Float32,
     risk_reasons      Array(String),
     request_id        String
