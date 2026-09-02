@@ -34,8 +34,11 @@ a raw pile of audit rows. (`McpToolset` is still worth knowing about —
 ClickHouse as part of its own reasoning elsewhere in the project, just not
 for this enforcement path.)
 
+<<<<<<< HEAD
 
 
+=======
+>>>>>>> 38875090a24de1cb84c17cb91af2ab927e1e2af3
 ## Setup
 
 1. `pip install -r requirements.txt`
@@ -102,3 +105,8 @@ over impressive and flaky" when it's framed as a decision.
   Search, Imagen 3, Document AI, or Gemini TTS. The gatekeeper decision is
   what this scaffold exists to demonstrate — wire in the real Gemini/Google
   Cloud calls once the governance layer is solid.
+<<<<<<< HEAD
+=======
+
+
+>>>>>>> 38875090a24de1cb84c17cb91af2ab927e1e2af3
