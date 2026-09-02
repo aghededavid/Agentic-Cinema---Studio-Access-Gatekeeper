@@ -102,6 +102,60 @@ async def test_step_up_requests_create_pending_approval_and_resume_after_approva
 
 
 @pytest.mark.asyncio
+async def test_denied_request_does_not_execute_tool():
+    tool_called = False
+
+    def dangerous_tool():
+        nonlocal tool_called
+        tool_called = True
+        return {"status": "executed"}
+
+    with patch("gatekeeper.check_access.query_behavioral_profile", new=AsyncMock(return_value=[
+        {"resource_type": "dailies_bucket", "resource_project": "project-atlas", "action": "read", "requests": 4, "last_seen": "2026-09-01T08:00:00Z", "projects": 1},
+    ])), patch("gatekeeper.check_access.query_sequence_signature", new=AsyncMock(return_value=[])), patch("gatekeeper.check_access.write_access_log", new=AsyncMock()) as mock_write:
+        result = await check_access(
+            tool=_tool("generate_concept_art"),
+            args={
+                "scene_id": "nightfall-sc-017",
+                "style_prompt": "moody, high-contrast",
+                "reference_dailies_project": "project-nightfall",
+            },
+            tool_context=_tool_context("renderer_agent"),
+        )
+
+    assert result is not None
+    assert result["status"] == "deny"
+    assert tool_called is False
+    mock_write.assert_awaited_once()
+    assert mock_write.call_args.kwargs["execution_status"] == "not_executed"
+
+
+@pytest.mark.asyncio
+async def test_authorization_binds_execution_args_to_same_canonical_project():
+    args = {
+        "scene_id": "nightfall-sc-017",
+        "style_prompt": "moody, high-contrast",
+        "reference_dailies_project": "project-atlas",
+        "project_id": "project-nightfall",
+    }
+
+    with patch("gatekeeper.check_access.query_behavioral_profile", new=AsyncMock(return_value=[
+        {"resource_type": "dailies_bucket", "resource_project": "project-atlas", "action": "read", "requests": 5, "last_seen": "2026-09-01T08:00:00Z", "projects": 1},
+    ])), patch("gatekeeper.check_access.query_sequence_signature", new=AsyncMock(return_value=[])), patch("gatekeeper.check_access.write_access_log", new=AsyncMock()), \
+         patch("gatekeeper.check_access.issue_scoped_credential") as mock_issue:
+        result = await check_access(
+            tool=_tool("generate_concept_art"),
+            args=args,
+            tool_context=_tool_context("renderer_agent"),
+        )
+
+    assert result is None
+    assert args["reference_dailies_project"] == "project-atlas"
+    assert args["project_id"] == "project-atlas"
+    mock_issue.assert_called_once()
+
+
+@pytest.mark.asyncio
 async def test_ungoverned_tool_passes_through_without_querying_clickhouse():
     with patch("gatekeeper.check_access.query_behavioral_profile", new=AsyncMock()), patch("gatekeeper.check_access.query_sequence_signature", new=AsyncMock()) as mock_query:
         result = await check_access(
