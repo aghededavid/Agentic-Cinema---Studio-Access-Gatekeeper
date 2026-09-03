@@ -13,10 +13,16 @@ from urllib.parse import urlparse
 from dotenv import load_dotenv
 
 from gatekeeper.clickhouse_mcp import query_recent_activity
+from gatekeeper.check_access import (
+    _PENDING_APPROVALS,
+    approve_pending_request,
+    deny_pending_request,
+)
 
 ROOT = Path(__file__).parent
 DASHBOARD = ROOT / "dashboard"
 AGENTS = ("writer_agent", "renderer_agent", "dealmaker_agent", "promoter_agent")
+_DEMO_APPROVALS: dict[str, dict] = {}
 
 
 def _demo_rows() -> list[dict]:
@@ -151,6 +157,17 @@ def dashboard_payload() -> dict:
         rows = _demo_rows()
         source = "demo"
 
+    if source == "demo":
+        for row in rows:
+            if row["decision"] == "step_up":
+                approval = _DEMO_APPROVALS.setdefault(
+                    row["request_id"], _demo_pending_approval(row["request_id"], row)
+                )
+                if approval["status"] == "approved":
+                    row["decision"] = "allow"
+                elif approval["status"] == "denied":
+                    row["decision"] = "deny"
+
     rows.sort(key=lambda row: row["event_time"], reverse=True)
     counts = {decision: sum(row["decision"] == decision for row in rows) for decision in ("allow", "step_up", "deny")}
     agent_rows = []
@@ -165,6 +182,24 @@ def dashboard_payload() -> dict:
             "anomalies": sum(event["decision"] != "allow" for event in agent_events),
         })
 
+    pending = [
+        {
+            "request_id": request_id,
+            "agent_id": approval["agent_id"],
+            "action": approval["action"],
+            "tool_name": approval["tool_name"],
+            "args": approval["args"],
+            "risk_score": approval["decision"].get("risk_score", 0),
+            "reasons": approval["decision"].get("reasons", []),
+            "status": approval["status"],
+            "created_at": approval.get("created_at"),
+            "expires_at": approval.get("expires_at"),
+        }
+        for request_id, approval in _PENDING_APPROVALS.items()
+        if approval.get("status") == "pending"
+    ]
+    pending.extend(approval for approval in _DEMO_APPROVALS.values() if approval["status"] == "pending")
+
     return {
         "source": source,
         "updated_at": datetime.now(timezone.utc).isoformat(),
@@ -172,7 +207,33 @@ def dashboard_payload() -> dict:
         "counts": counts,
         "agents": agent_rows,
         "events": rows[:40],
+        "pending_approvals": pending,
     }
+
+
+def _demo_pending_approval(request_id: str, row: dict) -> dict:
+    return {
+        "request_id": request_id,
+        "agent_id": row["agent_id"],
+        "action": row["action"],
+        "tool_name": "update_royalty_rate" if row["agent_id"] == "dealmaker_agent" else "unknown",
+        "args": {"resource_id": row["resource_id"]},
+        "risk_score": row["risk_score"],
+        "reasons": row["risk_reasons"],
+        "status": "pending",
+    }
+
+
+def _handle_approval(request_id: str, action: str) -> tuple[dict, int]:
+    if request_id in _PENDING_APPROVALS:
+        result = approve_pending_request(request_id, approver="dashboard-admin") if action == "approve" else deny_pending_request(request_id, approver="dashboard-admin")
+        return result, 200 if result["status"] in {"approved", "denied"} else 404
+
+    approval = _DEMO_APPROVALS.get(request_id)
+    if approval is None:
+        return {"status": "not_found", "request_id": request_id}, 404
+    approval["status"] = "approved" if action == "approve" else "denied"
+    return {"status": approval["status"], "request_id": request_id}, 200
 
 
 def _baseline(events: list[dict]) -> list[dict]:
@@ -196,6 +257,20 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             self.wfile.write(payload)
             return
         super().do_GET()
+
+    def do_POST(self) -> None:
+        match = re.fullmatch(r"/api/approvals/([^/]+)/(approve|deny)", urlparse(self.path).path)
+        if not match:
+            self.send_error(404)
+            return
+        request_id, action = match.groups()
+        response, status = _handle_approval(request_id, action)
+        payload = json.dumps(response).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
 
     def log_message(self, format: str, *args) -> None:
         return

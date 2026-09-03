@@ -100,8 +100,11 @@ async def run_agent_scenario(
     gatekeeper_decision = None
 
     with patch(
-        "gatekeeper.check_access.query_recent_activity",
+        "gatekeeper.check_access.query_behavioral_profile",
         new=AsyncMock(return_value=mock_activity),
+    ), patch(
+        "gatekeeper.check_access.query_sequence_signature",
+        new=AsyncMock(return_value=[]),
     ), patch("gatekeeper.check_access.write_access_log", new=AsyncMock()) as mock_log, \
          patch("gatekeeper.check_access.issue_scoped_credential", return_value="FAKE-TOKEN"):
 

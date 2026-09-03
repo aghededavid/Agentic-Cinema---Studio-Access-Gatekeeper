@@ -83,9 +83,11 @@ async def test_step_up_requests_create_pending_approval_and_resume_after_approva
         assert initial["approval_required"] is True
         request_id = initial["request_id"]
         assert "request_id" in initial
+        assert initial["approval_payload"]["created_at"].endswith("+00:00")
+        assert initial["approval_payload"]["expires_at"] > initial["approval_payload"]["created_at"]
 
         from gatekeeper.check_access import approve_pending_request
-        approved = approve_pending_request(request_id)
+        approved = approve_pending_request(request_id, approver="test-admin")
         assert approved["status"] == "approved"
 
         resumed = await check_access(
@@ -156,12 +158,38 @@ async def test_authorization_binds_execution_args_to_same_canonical_project():
 
 
 @pytest.mark.asyncio
-async def test_ungoverned_tool_passes_through_without_querying_clickhouse():
-    with patch("gatekeeper.check_access.query_behavioral_profile", new=AsyncMock()), patch("gatekeeper.check_access.query_sequence_signature", new=AsyncMock()) as mock_query:
+async def test_unknown_tool_is_denied_without_querying_clickhouse_or_executing():
+    tool_called = False
+
+    with patch("gatekeeper.check_access.query_behavioral_profile", new=AsyncMock()) as mock_profile, patch("gatekeeper.check_access.query_sequence_signature", new=AsyncMock()) as mock_sequence, patch("gatekeeper.check_access.write_access_log", new=AsyncMock()):
         result = await check_access(
             tool=_tool("some_tool_not_in_the_map"),
             args={},
             tool_context=_tool_context("writer_agent"),
         )
-    assert result is None
-    mock_query.assert_not_awaited()
+    assert result["status"] == "deny"
+    mock_profile.assert_not_awaited()
+    mock_sequence.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_approval_rejects_different_tool_and_arguments():
+    with patch("gatekeeper.check_access.query_behavioral_profile", new=AsyncMock(return_value=[
+        {"resource_type": "rights_contract", "resource_project": "project-atlas", "action": "read"},
+    ])), patch("gatekeeper.check_access.query_sequence_signature", new=AsyncMock(return_value=[])), patch("gatekeeper.check_access.write_access_log", new=AsyncMock()), patch("gatekeeper.check_access.issue_scoped_credential"):
+        initial = await check_access(
+            tool=_tool("update_royalty"),
+            args={"contract_id": "atlas-dist-eu-2027", "new_rate": 0.15},
+            tool_context=_tool_context("dealmaker_agent"),
+        )
+
+    from gatekeeper.check_access import approve_pending_request
+    assert approve_pending_request(initial["request_id"], approver="test-admin")["status"] == "approved"
+
+    result = await check_access(
+        tool=_tool("update_royalty"),
+        args={"contract_id": "atlas-dist-eu-2027", "new_rate": 0.20, "_approval_request_id": initial["request_id"]},
+        tool_context=_tool_context("dealmaker_agent"),
+    )
+    assert result["status"] == "deny"
+    assert "exact arguments" in result["message"]

@@ -14,6 +14,7 @@ tests/test_risk_engine.py, which exercises the logic underneath this
 without touching ADK at all.
 """
 import uuid
+from datetime import datetime, timedelta, timezone
 from threading import Lock
 from typing import Any
 
@@ -24,6 +25,21 @@ from .scenario_config import AGENT_HOME_PROJECT, TOOL_RESOURCE_MAP
 
 _PENDING_APPROVALS: dict[str, dict[str, Any]] = {}
 _APPROVAL_LOCK = Lock()
+APPROVAL_TTL = timedelta(minutes=15)
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _approval_args(args: dict) -> dict:
+    return {key: value for key, value in args.items() if key != "_approval_request_id"}
+
+
+def _decision_source(decision) -> str:
+    if any(factor.label == "Established baseline" for factor in decision.factors):
+        return "behavior"
+    return "policy"
 
 
 def _bind_validated_tool_args(tool_name: str, args: dict, *, agent_id: str) -> tuple[dict, str, str]:
@@ -58,39 +74,56 @@ def _bind_validated_tool_args(tool_name: str, args: dict, *, agent_id: str) -> t
 
 
 def create_pending_approval(request_id: str, *, agent_id: str, action: str, tool_name: str, args: dict, decision: dict) -> dict:
+    created_at = _utc_now()
     with _APPROVAL_LOCK:
         _PENDING_APPROVALS[request_id] = {
             "request_id": request_id,
             "agent_id": agent_id,
             "action": action,
             "tool_name": tool_name,
-            "args": args,
+            "args": dict(args),
+            "exact_args": dict(args),
             "decision": decision,
             "status": "pending",
             "approved": False,
-            "created_at": str(uuid.uuid4()),
+            "approver": None,
+            "created_at": created_at.isoformat(),
+            "expires_at": (created_at + APPROVAL_TTL).isoformat(),
         }
     return _PENDING_APPROVALS[request_id]
 
 
-def approve_pending_request(request_id: str) -> dict:
+def approve_pending_request(request_id: str, *, approver: str) -> dict:
+    if not approver or not approver.strip():
+        return {"status": "invalid_approver", "request_id": request_id}
     with _APPROVAL_LOCK:
         approval = _PENDING_APPROVALS.get(request_id)
         if approval is None:
             return {"status": "not_found", "request_id": request_id}
+        if _utc_now() >= datetime.fromisoformat(approval["expires_at"]):
+            approval["status"] = "expired"
+            return {"status": "expired", "request_id": request_id}
+        if approval["status"] != "pending":
+            return {"status": approval["status"], "request_id": request_id}
         approval["status"] = "approved"
         approval["approved"] = True
-        return {"status": "approved", "request_id": request_id, "agent_id": approval["agent_id"], "tool_name": approval["tool_name"]}
+        approval["approver"] = approver.strip()
+        return {"status": "approved", "request_id": request_id, "agent_id": approval["agent_id"], "tool_name": approval["tool_name"], "approver": approval["approver"]}
 
 
-def deny_pending_request(request_id: str) -> dict:
+def deny_pending_request(request_id: str, *, approver: str) -> dict:
+    if not approver or not approver.strip():
+        return {"status": "invalid_approver", "request_id": request_id}
     with _APPROVAL_LOCK:
         approval = _PENDING_APPROVALS.get(request_id)
         if approval is None:
             return {"status": "not_found", "request_id": request_id}
+        if approval["status"] != "pending":
+            return {"status": approval["status"], "request_id": request_id}
         approval["status"] = "denied"
         approval["approved"] = False
-        return {"status": "denied", "request_id": request_id, "agent_id": approval["agent_id"], "tool_name": approval["tool_name"]}
+        approval["approver"] = approver.strip()
+        return {"status": "denied", "request_id": request_id, "agent_id": approval["agent_id"], "tool_name": approval["tool_name"], "approver": approval["approver"]}
 
 
 async def check_access(tool, args: dict, tool_context) -> dict | None:
@@ -99,7 +132,13 @@ async def check_access(tool, args: dict, tool_context) -> dict | None:
         with _APPROVAL_LOCK:
             approval = _PENDING_APPROVALS.get(approval_request_id)
         if approval is not None and approval.get("status") == "approved":
-            approval_args = dict(approval.get("args", {}))
+            if tool.name != approval["tool_name"] or tool_context.agent_name != approval["agent_id"] or _approval_args(args) != approval.get("exact_args", {}):
+                return {"status": "deny", "request_id": approval_request_id, "message": "Approval does not match this tool or its exact arguments."}
+            if _utc_now() >= datetime.fromisoformat(approval["expires_at"]):
+                return {"status": "deny", "request_id": approval_request_id, "message": "This approval has expired."}
+            approval_args = dict(approval["exact_args"])
+            with _APPROVAL_LOCK:
+                approval["status"] = "executing"
             args.clear()
             args.update(approval_args)
             approval_entry = approval["decision"]
@@ -127,10 +166,27 @@ async def check_access(tool, args: dict, tool_context) -> dict | None:
             return None
         if approval is not None and approval.get("status") == "denied":
             return {"status": "denied", "request_id": approval_request_id, "approval_required": True, "message": "This request was denied by a human reviewer."}
+        if approval is not None and approval.get("status") == "executing":
+            return {"status": "deny", "request_id": approval_request_id, "message": "This approval has already been consumed."}
 
     mapping = TOOL_RESOURCE_MAP.get(tool.name)
     if mapping is None:
-        return None
+        request_id = str(uuid.uuid4())
+        await write_access_log(
+            agent_id=tool_context.agent_name,
+            agent_project=AGENT_HOME_PROJECT.get(tool_context.agent_name, "unknown"),
+            resource_type="unknown",
+            resource_id="unknown",
+            resource_project=AGENT_HOME_PROJECT.get(tool_context.agent_name, "unknown"),
+            action="unknown",
+            decision="deny",
+            risk_score=1.0,
+            reasons=[f"Tool '{tool.name}' is not registered with the gatekeeper"],
+            request_id=request_id,
+            decision_source="policy",
+            execution_status="not_executed",
+        )
+        return {"status": "deny", "risk_score": 1.0, "reasons": [f"Tool '{tool.name}' is not registered with the gatekeeper"], "request_id": request_id}
 
     agent_id = tool_context.agent_name
     resource_type = mapping["resource_type"]
@@ -150,14 +206,7 @@ async def check_access(tool, args: dict, tool_context) -> dict | None:
         sequence_signature=sequence_signature,
     )
 
-    decision_source = "policy"
-    if decision.outcome == "allow" and any(
-        h.get("resource_type") == resource_type and h.get("resource_project") == resource_project
-        for h in behavior_profile
-    ):
-        decision_source = "behavior"
-    if decision.outcome == "step_up":
-        decision_source = "human" if any(f.label == "First-time tool" for f in decision.factors) else "policy"
+    decision_source = _decision_source(decision)
 
     execution_status = "executed" if decision.outcome == "allow" else "not_executed"
     await write_access_log(
