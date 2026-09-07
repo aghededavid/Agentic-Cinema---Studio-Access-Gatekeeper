@@ -5,13 +5,15 @@ This agent generates most of the system's routine, in-scope traffic — it's
 what gives the risk engine a normal baseline to compare the other three
 agents' behavior against, rather than a hero scenario of its own.
 """
+import logging
+import os
+
 from google.adk.agents import Agent
 
+from agents.runtime import development_mode, integration_failure
 from gatekeeper.check_access import check_access
 
-# TODO verify: confirm the current recommended model id in your Agent
-# Builder / Gemini Enterprise console — this is a placeholder.
-GEMINI_MODEL = "gemini-3.1-flash"
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
 
 def check_release_calendar(release_id: str) -> dict:
@@ -27,9 +29,6 @@ def check_release_calendar(release_id: str) -> dict:
     Returns:
         dict with release schedule details
     """
-    import os
-    import logging
-
     try:
         from google.cloud import firestore
 
@@ -62,10 +61,9 @@ def check_release_calendar(release_id: str) -> dict:
                 "message": f"Release {release_id} not found in calendar",
             }
     except Exception as e:
-        # Fallback to mock response when GCP is not configured
-        logging.debug(
-            f"Firestore unavailable ({str(e)}), using mock response"
-        )
+        logging.debug("Firestore unavailable: %s", e)
+        if not development_mode():
+            return integration_failure("Firestore release calendar", e, release_id=release_id)
         return {
             "status": "read",
             "release_id": release_id,
@@ -91,9 +89,6 @@ def draft_promo_voiceover(release_id: str, script_text: str) -> dict:
     Returns:
         dict with voiceover generation details
     """
-    import os
-    import logging
-
     try:
         from google.cloud import texttospeech
 
@@ -140,10 +135,9 @@ def draft_promo_voiceover(release_id: str, script_text: str) -> dict:
             "audio_bytes_generated": len(response.audio_content),
         }
     except Exception as e:
-        # Fallback to mock response when GCP is not configured
-        logging.debug(
-            f"Text-to-Speech unavailable ({str(e)}), using mock response"
-        )
+        logging.debug("Text-to-Speech unavailable: %s", e)
+        if not development_mode():
+            return integration_failure("Cloud Text-to-Speech", e, release_id=release_id)
         audio_duration_seconds = len(script_text.split()) * 0.5
         return {
             "status": "drafted",

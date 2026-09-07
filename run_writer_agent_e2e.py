@@ -33,6 +33,7 @@ from google.genai import types
 from pydantic import PrivateAttr
 
 from agents.writer_agent import revise_scene
+from dashboard_simulation import append_simulation_log
 from gatekeeper.check_access import check_access
 
 
@@ -178,20 +179,24 @@ async def main():
     )
 
     # Mock ClickHouse calls so no real credentials are needed
+    async def record_simulation_log(**row):
+        append_simulation_log(row)
+
     with patch(
-        "gatekeeper.check_access.query_recent_activity",
-        new=AsyncMock(
-            return_value=[
-                {
-                    "resource_type": "story_bible",
-                    "resource_id": "atlas-sc-001",
-                    "resource_project": "project-atlas",
-                    "action": "write",
-                    "decision": "allow",
-                },
-            ]
-        ),
-    ), patch("gatekeeper.check_access.write_access_log", new=AsyncMock()), \
+        "gatekeeper.check_access.query_behavioral_profile",
+        new=AsyncMock(return_value=[
+            {
+                "resource_type": "story_bible",
+                "resource_id": "atlas-sc-001",
+                "resource_project": "project-atlas",
+                "action": "write",
+                "decision": "allow",
+            },
+        ]),
+    ), patch(
+        "gatekeeper.check_access.query_sequence_signature",
+        new=AsyncMock(return_value=[]),
+    ), patch("gatekeeper.check_access.write_access_log", new=record_simulation_log), \
        patch(
         "gatekeeper.check_access.issue_scoped_credential",
         return_value="FAKE-TOKEN-demo",

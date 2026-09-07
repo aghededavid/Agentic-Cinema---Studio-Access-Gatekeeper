@@ -11,7 +11,7 @@ const statusMarkup = (decision) => `<span class="status status-${decision}"><spa
 
 function render(data) {
   state.events = data.events;
-  $('source-badge').textContent = data.source === 'clickhouse' ? 'LIVE CLICKHOUSE' : 'DEMO STREAM';
+  $('source-badge').textContent = data.source === 'clickhouse' ? 'LIVE CLICKHOUSE' : data.source.includes('simulation') ? 'DEMO + SIMULATION' : 'DEMO STREAM';
   $('source-badge').style.color = data.source === 'clickhouse' ? 'var(--green)' : 'var(--amber)';
   $('source-badge').style.background = data.source === 'clickhouse' ? 'var(--green-soft)' : 'var(--amber-soft)';
   $('updated-at').textContent = `Updated ${formatTime(data.updated_at)}`;

@@ -38,6 +38,7 @@ from agents.writer_agent import revise_scene
 from agents.renderer_agent import generate_concept_art
 from agents.dealmaker_agent import read_contract_terms, update_royalty_rate
 from agents.promoter_agent import check_release_calendar, draft_promo_voiceover
+from dashboard_simulation import append_simulation_log
 from gatekeeper.check_access import check_access
 
 
@@ -99,13 +100,16 @@ async def run_agent_scenario(
     tool_calls = []
     gatekeeper_decision = None
 
+    async def record_simulation_log(**row):
+        append_simulation_log(row)
+
     with patch(
         "gatekeeper.check_access.query_behavioral_profile",
         new=AsyncMock(return_value=mock_activity),
     ), patch(
         "gatekeeper.check_access.query_sequence_signature",
         new=AsyncMock(return_value=[]),
-    ), patch("gatekeeper.check_access.write_access_log", new=AsyncMock()) as mock_log, \
+    ), patch("gatekeeper.check_access.write_access_log", new=record_simulation_log), \
          patch("gatekeeper.check_access.issue_scoped_credential", return_value="FAKE-TOKEN"):
 
         async for event in runner.run_async(

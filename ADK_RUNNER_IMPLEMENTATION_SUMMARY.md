@@ -178,7 +178,7 @@ from run_writer_agent_e2e import ScriptedFakeLlm, _function_call_response
 
 ### For Production:
 Replace:
-- `ScriptedFakeLlm` → Real Gemini model (e.g., `"gemini-3.1-flash"`)
+- `ScriptedFakeLlm` → Real Gemini model (default: `GEMINI_MODEL=gemini-2.5-flash`)
 - `mock_activity` → Real ClickHouse queries
 - Mocked patches → Real `write_access_log()` calls
 - Test users/sessions → Production users/session IDs

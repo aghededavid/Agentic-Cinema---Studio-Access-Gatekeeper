@@ -246,7 +246,7 @@ def main():
     print("="*70)
     print("""
 1. Load your environment variables:
-   - For .env file: just run `python test_clickhouse_e2e.py` (auto-loads)
+    - For .env file: run `python -m pytest -q tests/test_clickhouse_e2e.py`
    - For shell script: run `source setup_env.sh`
    - For PowerShell: run `. setup_env.ps1`
    - For export commands: copy-paste into your terminal
@@ -256,7 +256,7 @@ def main():
    - Check GRANT statements for users (see CLICKHOUSE_SETUP.md)
 
 3. Run the end-to-end test:
-   python test_clickhouse_e2e.py
+    python -m pytest -q tests/test_clickhouse_e2e.py
 
 4. If tests pass, your connections are ready for production!
 """)

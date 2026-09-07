@@ -15,16 +15,13 @@ without touching ADK at all.
 """
 import uuid
 from datetime import datetime, timedelta, timezone
-from threading import Lock
-from typing import Any
 
 from .clickhouse_mcp import query_behavioral_profile, query_sequence_signature, write_access_log
 from .cloud_iam import issue_scoped_credential
+from . import approval_store
 from .risk_engine import evaluate_risk
 from .scenario_config import AGENT_HOME_PROJECT, TOOL_RESOURCE_MAP
 
-_PENDING_APPROVALS: dict[str, dict[str, Any]] = {}
-_APPROVAL_LOCK = Lock()
 APPROVAL_TTL = timedelta(minutes=15)
 
 
@@ -75,70 +72,43 @@ def _bind_validated_tool_args(tool_name: str, args: dict, *, agent_id: str) -> t
 
 def create_pending_approval(request_id: str, *, agent_id: str, action: str, tool_name: str, args: dict, decision: dict) -> dict:
     created_at = _utc_now()
-    with _APPROVAL_LOCK:
-        _PENDING_APPROVALS[request_id] = {
-            "request_id": request_id,
-            "agent_id": agent_id,
-            "action": action,
-            "tool_name": tool_name,
-            "args": dict(args),
-            "exact_args": dict(args),
-            "decision": decision,
-            "status": "pending",
-            "approved": False,
-            "approver": None,
-            "created_at": created_at.isoformat(),
-            "expires_at": (created_at + APPROVAL_TTL).isoformat(),
-        }
-    return _PENDING_APPROVALS[request_id]
+    return approval_store.create(
+        request_id,
+        agent_id=agent_id,
+        action=action,
+        tool_name=tool_name,
+        args=args,
+        decision=decision,
+        created_at=created_at.isoformat(),
+        expires_at=(created_at + APPROVAL_TTL).isoformat(),
+    )
 
 
 def approve_pending_request(request_id: str, *, approver: str) -> dict:
     if not approver or not approver.strip():
         return {"status": "invalid_approver", "request_id": request_id}
-    with _APPROVAL_LOCK:
-        approval = _PENDING_APPROVALS.get(request_id)
-        if approval is None:
-            return {"status": "not_found", "request_id": request_id}
-        if _utc_now() >= datetime.fromisoformat(approval["expires_at"]):
-            approval["status"] = "expired"
-            return {"status": "expired", "request_id": request_id}
-        if approval["status"] != "pending":
-            return {"status": approval["status"], "request_id": request_id}
-        approval["status"] = "approved"
-        approval["approved"] = True
-        approval["approver"] = approver.strip()
-        return {"status": "approved", "request_id": request_id, "agent_id": approval["agent_id"], "tool_name": approval["tool_name"], "approver": approval["approver"]}
+    return approval_store.decide(request_id, status="approved", approver=approver)
 
 
 def deny_pending_request(request_id: str, *, approver: str) -> dict:
     if not approver or not approver.strip():
         return {"status": "invalid_approver", "request_id": request_id}
-    with _APPROVAL_LOCK:
-        approval = _PENDING_APPROVALS.get(request_id)
-        if approval is None:
-            return {"status": "not_found", "request_id": request_id}
-        if approval["status"] != "pending":
-            return {"status": approval["status"], "request_id": request_id}
-        approval["status"] = "denied"
-        approval["approved"] = False
-        approval["approver"] = approver.strip()
-        return {"status": "denied", "request_id": request_id, "agent_id": approval["agent_id"], "tool_name": approval["tool_name"], "approver": approval["approver"]}
+    return approval_store.decide(request_id, status="denied", approver=approver)
 
 
 async def check_access(tool, args: dict, tool_context) -> dict | None:
     approval_request_id = args.get("_approval_request_id")
     if approval_request_id:
-        with _APPROVAL_LOCK:
-            approval = _PENDING_APPROVALS.get(approval_request_id)
+        approval = approval_store.get(approval_request_id)
         if approval is not None and approval.get("status") == "approved":
             if tool.name != approval["tool_name"] or tool_context.agent_name != approval["agent_id"] or _approval_args(args) != approval.get("exact_args", {}):
                 return {"status": "deny", "request_id": approval_request_id, "message": "Approval does not match this tool or its exact arguments."}
             if _utc_now() >= datetime.fromisoformat(approval["expires_at"]):
                 return {"status": "deny", "request_id": approval_request_id, "message": "This approval has expired."}
+            approval = approval_store.claim_execution(approval_request_id)
+            if approval is None:
+                return {"status": "deny", "request_id": approval_request_id, "message": "This approval has already been consumed."}
             approval_args = dict(approval["exact_args"])
-            with _APPROVAL_LOCK:
-                approval["status"] = "executing"
             args.clear()
             args.update(approval_args)
             approval_entry = approval["decision"]

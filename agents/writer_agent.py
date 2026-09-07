@@ -4,13 +4,15 @@ Reads and revises scenes in the studio's story bible. Demo scenario: a
 routine, in-scope revision — same resource type it touches constantly — so
 the gatekeeper allows it fast.
 """
+import logging
+import os
+
 from google.adk.agents import Agent
 
+from agents.runtime import development_mode, integration_failure
 from gatekeeper.check_access import check_access
 
-# TODO verify: confirm the current recommended model id in your Agent
-# Builder / Gemini Enterprise console — this is a placeholder.
-GEMINI_MODEL = "gemini-3.1-flash"
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
 
 def revise_scene(scene_id: str, revision_text: str) -> dict:
@@ -27,9 +29,6 @@ def revise_scene(scene_id: str, revision_text: str) -> dict:
     Returns:
         dict with status and metadata
     """
-    import os
-    import logging
-
     try:
         from google.cloud import discoveryengine_v1
 
@@ -40,7 +39,7 @@ def revise_scene(scene_id: str, revision_text: str) -> dict:
         location = "global"
 
         if not project_id:
-            raise ValueError("GCP_PROJECT_ID not set, using mock response")
+            raise ValueError("GCP_PROJECT_ID not set")
 
         # Create the document path for the scene
         parent = client.common_data_store_path(
@@ -71,10 +70,9 @@ def revise_scene(scene_id: str, revision_text: str) -> dict:
             "data_store": data_store_id,
         }
     except Exception as e:
-        # Fallback to mock response when GCP is not configured
-        logging.debug(
-            f"Vertex AI Search unavailable ({str(e)}), using mock response"
-        )
+        logging.debug("Vertex AI Search unavailable: %s", e)
+        if not development_mode():
+            return integration_failure("Vertex AI Search", e, scene_id=scene_id)
         return {
             "status": "written",
             "scene_id": scene_id,

@@ -90,9 +90,11 @@ CREATE TABLE IF NOT EXISTS agentic_cinema.access_log (
     risk_score Float64,
     risk_reasons Array(String),
     request_id String,
-    event_time DateTime DEFAULT now()
+    event_time DateTime64(3) DEFAULT now64(3),
+    decision_source LowCardinality(String),
+    execution_status LowCardinality(String)
 ) ENGINE = MergeTree()
-ORDER BY event_time;
+  ORDER BY (agent_id, event_time);
 
 -- GRANT read-only access to read_user
 GRANT SELECT ON agentic_cinema.access_log TO read_user;
@@ -105,10 +107,10 @@ GRANT INSERT ON agentic_cinema.access_log TO write_user;
 
 ## End-to-End Testing
 
-The `test_clickhouse_e2e.py` script will verify both connections work. Run it after setting environment variables:
+The `tests/test_clickhouse_e2e.py` module verifies both connections. Run it after setting environment variables:
 
 ```bash
-python test_clickhouse_e2e.py
+python -m pytest -q tests/test_clickhouse_e2e.py
 ```
 
 This tests:
@@ -208,6 +210,6 @@ pip install --upgrade mcp-clickhouse
 
 ```
 clickhouse_mcp.py          # Main module with read/write connections
-test_clickhouse_e2e.py     # End-to-end test script (created below)
+tests/test_clickhouse_e2e.py # End-to-end test module
 CLICKHOUSE_SETUP.md        # This file
 ```

@@ -13,11 +13,9 @@ from urllib.parse import urlparse
 from dotenv import load_dotenv
 
 from gatekeeper.clickhouse_mcp import query_recent_activity
-from gatekeeper.check_access import (
-    _PENDING_APPROVALS,
-    approve_pending_request,
-    deny_pending_request,
-)
+from gatekeeper.approval_store import pending as pending_approvals
+from gatekeeper.check_access import approve_pending_request, deny_pending_request
+from dashboard_simulation import read_simulation_logs
 
 ROOT = Path(__file__).parent
 DASHBOARD = ROOT / "dashboard"
@@ -157,7 +155,12 @@ def dashboard_payload() -> dict:
         rows = _demo_rows()
         source = "demo"
 
-    if source == "demo":
+    simulation_rows = [_normalise(row, index) for index, row in enumerate(read_simulation_logs())]
+    if simulation_rows:
+        rows.extend(simulation_rows)
+        source = f"{source}+simulation"
+
+    if source.startswith("demo"):
         for row in rows:
             if row["decision"] == "step_up":
                 approval = _DEMO_APPROVALS.setdefault(
@@ -167,6 +170,12 @@ def dashboard_payload() -> dict:
                     row["decision"] = "allow"
                 elif approval["status"] == "denied":
                     row["decision"] = "deny"
+
+    for row in simulation_rows:
+        if row["decision"] == "step_up":
+            _DEMO_APPROVALS.setdefault(
+                row["request_id"], _demo_pending_approval(row["request_id"], row)
+            )
 
     rows.sort(key=lambda row: row["event_time"], reverse=True)
     counts = {decision: sum(row["decision"] == decision for row in rows) for decision in ("allow", "step_up", "deny")}
@@ -184,7 +193,7 @@ def dashboard_payload() -> dict:
 
     pending = [
         {
-            "request_id": request_id,
+            "request_id": approval["request_id"],
             "agent_id": approval["agent_id"],
             "action": approval["action"],
             "tool_name": approval["tool_name"],
@@ -195,8 +204,7 @@ def dashboard_payload() -> dict:
             "created_at": approval.get("created_at"),
             "expires_at": approval.get("expires_at"),
         }
-        for request_id, approval in _PENDING_APPROVALS.items()
-        if approval.get("status") == "pending"
+        for approval in pending_approvals()
     ]
     pending.extend(approval for approval in _DEMO_APPROVALS.values() if approval["status"] == "pending")
 
@@ -225,7 +233,7 @@ def _demo_pending_approval(request_id: str, row: dict) -> dict:
 
 
 def _handle_approval(request_id: str, action: str) -> tuple[dict, int]:
-    if request_id in _PENDING_APPROVALS:
+    if any(approval["request_id"] == request_id for approval in pending_approvals()):
         result = approve_pending_request(request_id, approver="dashboard-admin") if action == "approve" else deny_pending_request(request_id, approver="dashboard-admin")
         return result, 200 if result["status"] in {"approved", "denied"} else 404
 

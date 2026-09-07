@@ -125,7 +125,9 @@ python run_writer_agent_e2e.py
 To run with real infrastructure:
 
 1. **Real ClickHouse**: Set up credentials in `.env` (see CLICKHOUSE_SETUP.md)
-2. **Real Gemini API**: Replace `fake_llm` with model name: `model="gemini-3.1-flash"`
+2. **Real Gemini API**: Replace `fake_llm` with the configured model name. The
+    agents default to `GEMINI_MODEL=gemini-2.5-flash`; override that environment
+    variable only with a model ID supported by the target Vertex AI region.
 3. **Real Tools**: Implement actual tool bodies (stub versions exist)
 
 ## Agents Available for Testing

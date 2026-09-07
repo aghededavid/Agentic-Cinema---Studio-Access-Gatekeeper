@@ -6,7 +6,7 @@ This script verifies that:
 3. The READ connection can see newly written data (end-to-end integrity)
 
 Run with:
-    python test_clickhouse_e2e.py
+    python -m pytest -q tests/test_clickhouse_e2e.py
 
 Set environment variables first:
     export CLICKHOUSE_READ_HOST="..."

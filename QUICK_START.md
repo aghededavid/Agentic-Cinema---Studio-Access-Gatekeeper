@@ -35,6 +35,12 @@ python run_all_agents_e2e.py promoter     # ALLOW (baseline)
 python run_all_agents_e2e.py all
 ```
 
+Every deterministic simulation appends its decision to the local dashboard
+simulation log. Start `python dashboard_server.py` and refresh the dashboard
+at `http://127.0.0.1:8765` to see the simulated allow, deny, and step-up events.
+The Dealmaker step-up appears in the Approval queue. To start a fresh local
+demo, delete `mnt/user-data/outputs/agentic-cinema-gatekeeper/simulation_access_log.json`.
+
 ## What You're Seeing
 
 Each run shows:
@@ -151,7 +157,7 @@ Yes! Replace:
 ```python
 fake_llm = ScriptedFakeLlm(...)  # Current
 # with
-model="gemini-3.1-flash"  # Real model (in Agent init)
+model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash")  # Real model (in Agent init)
 ```
 But you'll need Google Cloud credentials configured.
 

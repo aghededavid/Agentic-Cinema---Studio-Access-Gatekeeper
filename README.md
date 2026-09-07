@@ -34,11 +34,6 @@ a raw pile of audit rows. (`McpToolset` is still worth knowing about —
 ClickHouse as part of its own reasoning elsewhere in the project, just not
 for this enforcement path.)
 
-<<<<<<< HEAD
-
-
-=======
->>>>>>> 38875090a24de1cb84c17cb91af2ab927e1e2af3
 ## Setup
 
 1. `pip install -r requirements.txt`
@@ -49,7 +44,7 @@ for this enforcement path.)
    credentials.
 4. Seed baseline history so the risk engine has something to compare
    against: `python -m clickhouse.seed_synthetic_history`
-5. Run the tests: `pytest tests/` (9 tests, no network needed — they mock
+5. Run the tests: `python -m pytest -q` (the suite uses mocked
    ClickHouse rather than hitting it)
 
 ## Privilege split: why two connections, not one
@@ -95,18 +90,17 @@ over impressive and flaky" when it's framed as a decision.
    For deterministic local demos only, set
    `GATEKEEPER_IAM_MODE=development`; this explicitly enables clearly marked
    mock tokens. Never use development mode in a deployed environment.
-- **Each agent's real tool logic** (`revise_scene`, `generate_concept_art`,
-   etc.) returns a canned dict rather than actually calling Vertex AI Search,
-   Imagen 3, Document AI, or Gemini TTS. The gatekeeper decision is what this
-   scaffold exists to demonstrate — wire in the real Gemini/Google Cloud calls
-   once the governance layer is solid.
-- **Each agent's real tool logic** (`revise_scene`, `generate_concept_art`,
-  etc.) returns a canned dict rather than actually calling Vertex AI
-  Search, Imagen 3, Document AI, or Gemini TTS. The gatekeeper decision is
-  what this scaffold exists to demonstrate — wire in the real Gemini/Google
-  Cloud calls once the governance layer is solid.
-<<<<<<< HEAD
-=======
+- **Development-only integrations** return clearly marked simulated results
+   when `GATEKEEPER_IAM_MODE=development`. Outside development mode, missing or
+   failed Google Cloud services return an explicit `error` result and never
+   claim that work succeeded.
+- The renderer currently writes a local JSON render artifact; it does not call
+   Imagen. Contract reads and writes use Firestore when configured or the local
+   JSON store when explicitly selected. Document AI contract parsing and cloud
+   image generation remain future integration work.
 
+## Model configuration
 
->>>>>>> 38875090a24de1cb84c17cb91af2ab927e1e2af3
+The agents default to the verified stable Gemini model ID `gemini-2.5-flash`.
+Override it for a supported deployment with `GEMINI_MODEL`. The deterministic
+runner demos use `ScriptedFakeLlm` and do not call Gemini.

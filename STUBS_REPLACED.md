@@ -1,15 +1,19 @@
-# ✅ Stubs Replaced with Real Google Cloud APIs
+# Integration Status
 
 ## Summary
 
-All stubs have been replaced with realistic Google Cloud API implementations:
+The project has production-ready IAM, Firestore, Vertex AI Search, and
+Text-to-Speech integration points. The deterministic demos intentionally use
+development-mode simulations. The renderer currently writes a local JSON
+artifact, and contract parsing does not currently use Document AI; those two
+cloud integrations are not implemented in this repository.
 
 | Stub | Location | Real Implementation |
 |------|----------|-------------------|
 | **issue_scoped_credential** | `gatekeeper/cloud_iam.py` | IAM Credentials API (generateAccessToken) |
 | **revise_scene** | `agents/writer_agent.py` | Vertex AI Search (Document Service) |
-| **generate_concept_art** | `agents/renderer_agent.py` | Imagen 3 Image Generation |
-| **read_contract_terms** | `agents/dealmaker_agent.py` | Document AI (Contract Parsing) |
+| **generate_concept_art** | `agents/renderer_agent.py` | Local JSON render artifact |
+| **read_contract_terms** | `agents/dealmaker_agent.py` | Firestore or local JSON contract store |
 | **update_royalty_rate** | `agents/dealmaker_agent.py` | Firestore (Backend Storage) |
 | **check_release_calendar** | `agents/promoter_agent.py` | Firestore (Release Data) |
 | **draft_promo_voiceover** | `agents/promoter_agent.py` | Text-to-Speech API |
@@ -107,14 +111,14 @@ return {"status": "read", "contract_id": contract_id}
 # Uses google.cloud.firestore.Client for the canonical contract document
 # Reads terms and persists royalty changes, publication, and deletion
 # The gatekeeper blocks deletion before this tool can execute
-# Requires: GCP_PROJECT_ID, CONTRACT_PROCESSOR_ID
+# Uses Firestore or the explicitly selected local JSON contract store.
+# Document AI parsing is not currently implemented.
 ```
 
 **Configuration needed:**
 ```bash
 export GCP_PROJECT_ID="your-gcp-project"
-export CONTRACT_PROCESSOR_ID="your-processor-id"
-# Create Document AI processor for contract parsing
+# No Document AI processor is required by the current implementation.
 ```
 
 ---
@@ -204,9 +208,8 @@ Do not set this in a deployed environment.
 export GCP_PROJECT_ID="your-gcp-project-id"
 export GCP_LOCATION="us-central1"  # Default region
 
-# Optional (if using specific processors/stores)
+# Optional (if using a specific store)
 export STORY_BIBLE_DATA_STORE_ID="story-bible-ds"
-export CONTRACT_PROCESSOR_ID="your-processor-id"
 ```
 
 ### GCP API Enablement Checklist

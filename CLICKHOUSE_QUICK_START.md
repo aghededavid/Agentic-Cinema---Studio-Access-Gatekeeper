@@ -28,33 +28,32 @@ Run these SQL commands against your ClickHouse instance:
 CREATE DATABASE IF NOT EXISTS agentic_cinema;
 
 CREATE TABLE IF NOT EXISTS agentic_cinema.access_log (
+    event_time DateTime64(3) DEFAULT now64(3),
     agent_id String,
     agent_project String,
     resource_type String,
     resource_id String,
     resource_project String,
     action String,
+    decision_source String,
+    execution_status String,
     decision String,
     risk_score Float64,
     risk_reasons Array(String),
-    request_id String,
-    event_time DateTime DEFAULT now()
+    request_id String
 ) ENGINE = MergeTree()
-ORDER BY event_time;
+  ORDER BY (agent_id, event_time);
 ```
 
 ### Step 3: Verify Connection Works
 
 ```bash
-python test_clickhouse_e2e.py
+python -m pytest -q tests/test_clickhouse_e2e.py
 ```
 
-Expected output:
-```
-✓ READ Connection successful!
-✓ WRITE Connection successful!
-✓ END-TO-END Integrity verified!
-```
+Expected output is a passing pytest result. These tests require configured
+ClickHouse credentials; the rest of the project tests do not require a live
+database.
 
 ---
 
@@ -145,7 +144,7 @@ MCP's `CLICKHOUSE_ALLOW_WRITE_ACCESS` is just a default behavior flag—the data
 
 ## 🧪 End-to-End Testing
 
-The `test_clickhouse_e2e.py` script runs three tests:
+The `tests/test_clickhouse_e2e.py` module runs three tests:
 
 ### Test 1: READ Connection ✓
 ```
@@ -232,7 +231,7 @@ GRANT INSERT ON agentic_cinema.access_log TO write_user;
 ```
 agentic_cinema/
 ├── clickhouse_mcp.py                 # ✅ FIXED: uvx → uv command
-├── test_clickhouse_e2e.py            # 🧪 End-to-end test suite
+├── tests/test_clickhouse_e2e.py      # 🧪 End-to-end test suite
 ├── setup_clickhouse_config.py        # 🔧 Interactive setup wizard
 ├── CLICKHOUSE_SETUP.md               # 📖 Detailed setup guide
 └── CLICKHOUSE_QUICK_START.md         # ← You are here
@@ -245,7 +244,7 @@ agentic_cinema/
 - [ ] Environment variables configured
 - [ ] Database and table created
 - [ ] GRANT statements applied to users
-- [ ] `test_clickhouse_e2e.py` passes all 3 tests
+- [ ] `python -m pytest -q tests/test_clickhouse_e2e.py` passes all 3 tests
 - [ ] Backup plan for ClickHouse downtime
 - [ ] Monitoring configured for `access_log` table growth
 - [ ] Retention policy set (old audit logs cleanup)
@@ -256,7 +255,7 @@ agentic_cinema/
 
 1. **Quick test (now):**
    ```bash
-   python test_clickhouse_e2e.py
+  python -m pytest -q tests/test_clickhouse_e2e.py
    ```
 
 2. **Integration test (next):**
