@@ -1,7 +1,97 @@
-# Agentic Cinema — Studio Access Gatekeeper
+## Agentic Cinema — Studio Access Gatekeeper
 
-A continuous, context-aware access-control layer for a multi-agent film
-studio. Built for the Agentic Cinema hackathon, ClickHouse partner track.
+Context-aware, agentic access control for protecting sensitive movie-studio resources.
+
+Agentic Cinema — Studio Access Gatekeeper is an intelligent access-control system designed for modern movie studios and production environments.
+
+Instead of treating every authenticated access request equally, the Gatekeeper evaluates requests using behavioral history, contextual information, risk signals, and policy before deciding whether access should be ALLOWED or DENIED.
+
+The system uses ClickHouse as its behavioral and audit data layer and integrates with ClickHouse through Model Context Protocol (MCP).
+
+## The Problem
+
+Movie studios handle extremely sensitive digital assets:
+
+ Unreleased movies
+ Scripts and screenplays
+ Production footage
+ Financial information
+ Cast and crew information
+ Internal production systems
+ Confidential project resources
+
+Traditional authorization often answers one question:
+
+"Does this user have permission?"
+
+But having valid credentials does not necessarily mean that a request is legitimate.
+
+An attacker using a compromised account may have completely valid credentials.
+
+The Gatekeeper therefore asks a more useful security question:
+
+"Does this access request make sense given the user's recent activity and current context?"
+
+## The Solution
+
+Agentic Cinema introduces a context-aware access-control layer between users and sensitive studio resources.
+
+The system:
+
+Receives an access request.
+Retrieves relevant historical activity.
+Evaluates the request in context.
+Determines the associated risk.
+Applies access-control policy.
+Produces an ALLOW or DENY decision.
+Records the decision for auditing.
+
+This creates a security model that is more adaptive than static authorization alone.
+
+## ClickHouse + MCP Integration
+
+A central component of the project is the integration between the Gatekeeper and ClickHouse using MCP.
+
+The implementation intentionally separates database capabilities into two connections.
+
+READ Connection
+
+The read connection is used to retrieve historical information relevant to the current access request.
+
+Examples include:
+
+Previous access attempts
+Recently accessed resources
+Historical decisions
+User/project activity
+Temporal activity patterns
+
+The Gatekeeper can therefore obtain behavioral context before making an authorization decision.
+
+WRITE Connection
+
+The write connection is used to record the final access decision.
+
+A typical record contains information such as:
+
+Request ID
+User ID
+Project
+Resource
+Action
+Decision
+Risk / Context
+Timestamp
+
+This creates an auditable history of access decisions.
+
+Why separate READ and WRITE?
+
+Separating the connections allows the database capabilities exposed to the Gatekeeper to be scoped independently.
+
+The read path should not automatically imply unrestricted write access, and the write path should only expose the operations required to record access decisions.
+
+This follows the principle of least privilege.
 
 ## Run the project
 
