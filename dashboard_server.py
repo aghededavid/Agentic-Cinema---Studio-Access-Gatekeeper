@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 import re
+import tempfile
 from datetime import datetime, timedelta, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -349,12 +350,37 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         return
 
 
+def _bootstrap_gcp_credentials() -> None:
+    """Write GOOGLE_APPLICATION_CREDENTIALS_JSON to a temp file so the
+    Google Cloud client libraries can authenticate on Render (or any
+    environment that cannot run `gcloud auth`).
+
+    Set the secret env var GOOGLE_APPLICATION_CREDENTIALS_JSON to the
+    full contents of your service account JSON key in the Render dashboard.
+    This function is a no-op when the variable is not set.
+    """
+    creds_json = os.getenv("GOOGLE_APPLICATION_CREDENTIALS_JSON")
+    if not creds_json:
+        return
+    tmp = tempfile.NamedTemporaryFile(
+        delete=False, suffix=".json", mode="w", prefix="gcp_creds_"
+    )
+    tmp.write(creds_json)
+    tmp.close()
+    os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = tmp.name
+
+
 def main() -> None:
+    # Bootstrap GCP credentials before loading .env so that any
+    # GOOGLE_APPLICATION_CREDENTIALS set here takes precedence.
+    _bootstrap_gcp_credentials()
     load_dotenv(ROOT / ".env")
     os.chdir(DASHBOARD)
-    port = int(os.getenv("DASHBOARD_PORT", "8765"))
-    server = ThreadingHTTPServer(("127.0.0.1", port), DashboardHandler)
-    print(f"Studio Gatekeeper dashboard: http://127.0.0.1:{port}")
+    # Render injects PORT; DASHBOARD_PORT is the local override.
+    port = int(os.getenv("PORT", os.getenv("DASHBOARD_PORT", "8765")))
+    # Bind to 0.0.0.0 so Render's load balancer can reach the server.
+    server = ThreadingHTTPServer(("0.0.0.0", port), DashboardHandler)
+    print(f"Studio Gatekeeper dashboard running on port {port}")
     server.serve_forever()
 
 
