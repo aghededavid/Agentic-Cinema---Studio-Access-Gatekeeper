@@ -158,7 +158,8 @@ async def test_deny_short_circuits_before_tool_invocation_and_logs_not_executed(
 
 
 @pytest.mark.asyncio
-async def test_allow_lets_the_real_tool_run_and_issues_a_credential():
+async def test_allow_lets_the_real_tool_run_and_issues_a_credential(monkeypatch):
+    monkeypatch.setenv("GATEKEEPER_IAM_MODE", "development")
     fake_model = ScriptedFakeLlm(
         model="fake-model-for-testing",
         responses=[

@@ -1,0 +1,36 @@
+[
+  {
+    "agent_id": "writer_agent",
+    "agent_project": "project-atlas",
+    "resource_type": "story_bible",
+    "resource_id": "atlas-sc-042",
+    "resource_project": "project-atlas",
+    "action": "write",
+    "decision": "allow",
+    "risk_score": 0.05,
+    "reasons": [
+      "+05 Established baseline: Repeated 'write' on 'story_bible'"
+    ],
+    "request_id": "7be6683f-fef2-4fd8-b177-398c0ddc3098",
+    "decision_source": "behavior",
+    "execution_status": "executed",
+    "event_time": "2026-09-08T06:24:45.952043+00:00"
+  },
+  {
+    "agent_id": "writer_agent",
+    "agent_project": "project-atlas",
+    "resource_type": "story_bible",
+    "resource_id": "atlas-sc-042",
+    "resource_project": "project-atlas",
+    "action": "write",
+    "decision": "allow",
+    "risk_score": 0.05,
+    "reasons": [
+      "+05 Established baseline: Repeated 'write' on 'story_bible'"
+    ],
+    "request_id": "8ce8a674-f0f9-4291-86c4-55799bc41a14",
+    "decision_source": "behavior",
+    "execution_status": "executed",
+    "event_time": "2026-09-08T07:09:55.340628+00:00"
+  }
+]

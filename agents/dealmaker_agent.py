@@ -28,6 +28,8 @@ def _local_contract_store_path() -> Path:
 # use a local JSON-backed datastore for contracts if the environment variable is set, or if Firestore is not available. Otherwise, use Firestore for contract storage and retrieval.
 def _use_local_contract_store() -> bool:
     env_flag = os.getenv("GATEKEEPER_USE_LOCAL_CONTRACT_STORE", "false").lower()
+    if os.getenv("GATEKEEPER_IAM_MODE", "production").lower() == "development":
+        return True
     if env_flag in {"1", "true", "yes", "on"}:
         return True
     if env_flag in {"0", "false", "no", "off"}:
@@ -36,7 +38,7 @@ def _use_local_contract_store() -> bool:
         import google.cloud.firestore  # noqa: F401
     except Exception:
         return True
-    return os.getenv("GATEKEEPER_IAM_MODE", "production").lower() == "development"
+    return False
 
 
 def _load_contracts() -> dict:

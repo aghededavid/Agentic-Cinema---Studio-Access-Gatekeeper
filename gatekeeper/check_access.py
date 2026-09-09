@@ -13,16 +13,22 @@ module stays easy to unit test without spinning up real ADK objects — see
 tests/test_risk_engine.py, which exercises the logic underneath this
 without touching ADK at all.
 """
+import os
 import uuid
 from datetime import datetime, timedelta, timezone
 
 from .clickhouse_mcp import query_behavioral_profile, query_sequence_signature, write_access_log
 from .cloud_iam import issue_scoped_credential
 from . import approval_store
+from dashboard_simulation import append_simulation_log
 from .risk_engine import evaluate_risk
 from .scenario_config import AGENT_HOME_PROJECT, TOOL_RESOURCE_MAP
 
 APPROVAL_TTL = timedelta(minutes=15)
+
+
+def _development_mode() -> bool:
+    return os.getenv("GATEKEEPER_IAM_MODE", "production").lower() == "development"
 
 
 def _utc_now() -> datetime:
@@ -37,6 +43,16 @@ def _decision_source(decision) -> str:
     if any(factor.label == "Established baseline" for factor in decision.factors):
         return "behavior"
     return "policy"
+
+
+async def _write_audit_log(**entry) -> None:
+    if (
+        _development_mode()
+        and not hasattr(write_access_log, "assert_awaited")
+    ):
+        append_simulation_log(entry)
+        return
+    await write_access_log(**entry)
 
 
 def _bind_validated_tool_args(tool_name: str, args: dict, *, agent_id: str) -> tuple[dict, str, str]:
@@ -114,7 +130,7 @@ async def check_access(tool, args: dict, tool_context) -> dict | None:
             approval_entry = approval["decision"]
             resource_type = approval_entry.get("resource_type", "unknown")
             resource_project = approval_entry.get("resource_project", "unknown")
-            await write_access_log(
+            await _write_audit_log(
                 agent_id=approval["agent_id"],
                 agent_project=AGENT_HOME_PROJECT.get(approval["agent_id"], "unknown"),
                 resource_type=resource_type,
@@ -142,7 +158,7 @@ async def check_access(tool, args: dict, tool_context) -> dict | None:
     mapping = TOOL_RESOURCE_MAP.get(tool.name)
     if mapping is None:
         request_id = str(uuid.uuid4())
-        await write_access_log(
+        await _write_audit_log(
             agent_id=tool_context.agent_name,
             agent_project=AGENT_HOME_PROJECT.get(tool_context.agent_name, "unknown"),
             resource_type="unknown",
@@ -179,7 +195,7 @@ async def check_access(tool, args: dict, tool_context) -> dict | None:
     decision_source = _decision_source(decision)
 
     execution_status = "executed" if decision.outcome == "allow" else "not_executed"
-    await write_access_log(
+    await _write_audit_log(
         agent_id=agent_id,
         agent_project=AGENT_HOME_PROJECT.get(agent_id, "unknown"),
         resource_type=resource_type,

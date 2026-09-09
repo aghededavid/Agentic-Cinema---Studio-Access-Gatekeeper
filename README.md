@@ -3,6 +3,61 @@
 A continuous, context-aware access-control layer for a multi-agent film
 studio. Built for the Agentic Cinema hackathon, ClickHouse partner track.
 
+## Run the project
+
+This repository has one dashboard entry point: `dashboard_server.py`. The
+`dashboard/` directory contains its HTML, CSS, and JavaScript assets; it is
+not a second application to start.
+
+### Local demo
+
+From the repository root:
+
+```powershell
+python -m pip install -r requirements.txt
+$env:GATEKEEPER_IAM_MODE = "development"
+python dashboard_server.py
+```
+
+Open <http://127.0.0.1:8765> in a browser. In a second terminal, run the
+deterministic agent scenarios:
+
+```powershell
+$env:GATEKEEPER_IAM_MODE = "development"
+python run_all_agents_e2e.py all
+```
+
+Refresh the dashboard. It will show the Writer and Promoter `allow` events,
+the Renderer `deny`, and the Dealmaker `step_up` in the approval queue. The
+dashboard reads ClickHouse when configured and otherwise uses the local demo
+and simulation stores.
+
+To reset local simulation and approval state:
+
+```powershell
+Remove-Item "mnt/user-data/outputs/agentic-cinema-gatekeeper/simulation_access_log.json" -ErrorAction SilentlyContinue
+Remove-Item "mnt/user-data/outputs/agentic-cinema-gatekeeper/approvals.sqlite3" -ErrorAction SilentlyContinue
+```
+
+### Tests
+
+```powershell
+python -m pytest -q
+```
+
+The ClickHouse integration module requires configured ClickHouse credentials:
+
+```powershell
+python -m pytest -q tests/test_clickhouse_e2e.py
+```
+
+### Production setup
+
+For real infrastructure, copy `.env.example` to `.env`, set
+`GATEKEEPER_IAM_MODE=production`, configure Google Cloud and ClickHouse, and
+apply `clickhouse/schema.sql`. Keep the dashboard command unchanged:
+`python dashboard_server.py`.
+
 Four Gemini agents — **Writer**, **Renderer**, **Dealmaker**, **Promoter** —
 each represent a different studio department with access to different
 systems. Before any of their tool calls actually run, a shared gatekeeper

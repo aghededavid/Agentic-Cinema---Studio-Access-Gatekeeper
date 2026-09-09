@@ -9,18 +9,34 @@ from datetime import datetime, timedelta, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
+from types import SimpleNamespace
 
 from dotenv import load_dotenv
 
 from gatekeeper.clickhouse_mcp import query_recent_activity
 from gatekeeper.approval_store import pending as pending_approvals
-from gatekeeper.check_access import approve_pending_request, deny_pending_request
+from gatekeeper.approval_store import get as get_approval
+from gatekeeper.check_access import approve_pending_request, check_access, deny_pending_request
+from gatekeeper.scenario_config import TOOL_RESOURCE_MAP
+from agents.dealmaker_agent import update_royalty_rate
+from agents.promoter_agent import check_release_calendar, draft_promo_voiceover
+from agents.renderer_agent import generate_concept_art, render_scene
+from agents.writer_agent import revise_scene
 from dashboard_simulation import read_simulation_logs
 
 ROOT = Path(__file__).parent
 DASHBOARD = ROOT / "dashboard"
 AGENTS = ("writer_agent", "renderer_agent", "dealmaker_agent", "promoter_agent")
 _DEMO_APPROVALS: dict[str, dict] = {}
+_APPROVAL_TOOLS = {
+    "revise_scene": revise_scene,
+    "render_scene": render_scene,
+    "generate_concept_art": generate_concept_art,
+    "update_royalty_rate": update_royalty_rate,
+    "update_royalty": update_royalty_rate,
+    "check_release_calendar": check_release_calendar,
+    "draft_promo_voiceover": draft_promo_voiceover,
+}
 
 
 def _demo_rows() -> list[dict]:
@@ -163,19 +179,16 @@ def dashboard_payload() -> dict:
     if source.startswith("demo"):
         for row in rows:
             if row["decision"] == "step_up":
-                approval = _DEMO_APPROVALS.setdefault(
-                    row["request_id"], _demo_pending_approval(row["request_id"], row)
-                )
-                if approval["status"] == "approved":
+                _ensure_demo_approval(row)
+                approval = get_approval(row["request_id"])
+                if approval and approval["status"] == "approved":
                     row["decision"] = "allow"
-                elif approval["status"] == "denied":
+                elif approval and approval["status"] == "denied":
                     row["decision"] = "deny"
 
     for row in simulation_rows:
         if row["decision"] == "step_up":
-            _DEMO_APPROVALS.setdefault(
-                row["request_id"], _demo_pending_approval(row["request_id"], row)
-            )
+            _ensure_demo_approval(row)
 
     rows.sort(key=lambda row: row["event_time"], reverse=True)
     counts = {decision: sum(row["decision"] == decision for row in rows) for decision in ("allow", "step_up", "deny")}
@@ -206,8 +219,6 @@ def dashboard_payload() -> dict:
         }
         for approval in pending_approvals()
     ]
-    pending.extend(approval for approval in _DEMO_APPROVALS.values() if approval["status"] == "pending")
-
     return {
         "source": source,
         "updated_at": datetime.now(timezone.utc).isoformat(),
@@ -232,9 +243,63 @@ def _demo_pending_approval(request_id: str, row: dict) -> dict:
     }
 
 
+def _ensure_demo_approval(row: dict) -> None:
+    if get_approval(row["request_id"]):
+        return
+    tool_name = "update_royalty_rate" if row["agent_id"] == "dealmaker_agent" else None
+    if tool_name is None:
+        return
+    from gatekeeper.check_access import create_pending_approval
+
+    create_pending_approval(
+        row["request_id"],
+        agent_id=row["agent_id"],
+        action=row["action"],
+        tool_name=tool_name,
+        args={"contract_id": row["resource_id"], "new_rate": 0.15},
+        decision={
+            "status": "step_up",
+            "risk_score": row["risk_score"],
+            "reasons": row["risk_reasons"],
+            "resource_type": "rights_contract",
+            "resource_project": row["resource_project"],
+        },
+    )
+
+
+async def _execute_approved_request(request_id: str) -> dict:
+    approval = get_approval(request_id)
+    if approval is None or approval["status"] != "approved":
+        return {"status": "not_executable", "request_id": request_id}
+    tool = _APPROVAL_TOOLS.get(approval["tool_name"])
+    if tool is None or approval["tool_name"] not in TOOL_RESOURCE_MAP:
+        return {"status": "error", "request_id": request_id, "message": "Approved tool is not executable by the dashboard."}
+    args = dict(approval["exact_args"])
+    args["_approval_request_id"] = request_id
+    gatekeeper_result = await check_access(
+        SimpleNamespace(name=approval["tool_name"]),
+        args,
+        SimpleNamespace(agent_name=approval["agent_id"]),
+    )
+    if gatekeeper_result is not None:
+        return gatekeeper_result
+    try:
+        return tool(**args)
+    except Exception as error:
+        return {
+            "status": "error",
+            "request_id": request_id,
+            "message": str(error),
+            "execution": "approved_but_tool_failed",
+        }
+
+
 def _handle_approval(request_id: str, action: str) -> tuple[dict, int]:
     if any(approval["request_id"] == request_id for approval in pending_approvals()):
         result = approve_pending_request(request_id, approver="dashboard-admin") if action == "approve" else deny_pending_request(request_id, approver="dashboard-admin")
+        if action == "approve" and result["status"] == "approved":
+            result["execution"] = asyncio.run(_execute_approved_request(request_id))
+            return result, 200
         return result, 200 if result["status"] in {"approved", "denied"} else 404
 
     approval = _DEMO_APPROVALS.get(request_id)
