@@ -1,0 +1,57 @@
+services:
+  - type: web
+    name: agentic-cinema
+    runtime: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: python dashboard_server.py
+    envVars:
+      # ── Google Cloud ──────────────────────────────────────────────────────
+      - key: GOOGLE_CLOUD_PROJECT
+        sync: false          # Set in Render dashboard → Environment
+      - key: GCP_PROJECT_ID
+        sync: false          # Same value as GOOGLE_CLOUD_PROJECT
+      - key: GOOGLE_CLOUD_LOCATION
+        value: us-central1
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
+      # Paste your full GCP service-account JSON key here as a secret env var.
+      # The app will write it to a temp file and set GOOGLE_APPLICATION_CREDENTIALS.
+      - key: GOOGLE_APPLICATION_CREDENTIALS_JSON
+        sync: false
+
+      # ── Gatekeeper ────────────────────────────────────────────────────────
+      - key: GATEKEEPER_IAM_MODE
+        value: production    # Change to "development" for a quick no-GCP demo
+      - key: GATEKEEPER_APPROVALS_PATH
+        value: /var/data/approvals.sqlite3   # Lives on the persistent disk below
+
+      # ── ClickHouse ────────────────────────────────────────────────────────
+      - key: CLICKHOUSE_HOST
+        sync: false
+      - key: CLICKHOUSE_PORT
+        value: "8443"
+      - key: CLICKHOUSE_USER
+        sync: false
+      - key: CLICKHOUSE_PASSWORD
+        sync: false
+      - key: CLICKHOUSE_READ_HOST
+        sync: false
+      - key: CLICKHOUSE_READ_USER
+        sync: false
+      - key: CLICKHOUSE_READ_PASSWORD
+        sync: false
+      - key: CLICKHOUSE_WRITE_HOST
+        sync: false
+      - key: CLICKHOUSE_WRITE_USER
+        sync: false
+      - key: CLICKHOUSE_WRITE_PASSWORD
+        sync: false
+      - key: CLICKHOUSE_DATABASE
+        value: agentic_cinema
+
+    # Persistent disk — keeps the SQLite approvals DB across deploys.
+    # Requires Render Starter plan or higher.
+    disk:
+      name: agentic-cinema-data
+      mountPath: /var/data
+      sizeGB: 1
